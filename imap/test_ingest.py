@@ -25,11 +25,10 @@ class FakeConn:
         self._raw = raw_bytes
         self.stored = []
 
-    def fetch(self, msg_num, _spec):
-        return "OK", [(b"1 (RFC822 {123})", self._raw)]
-
-    def store(self, msg_num, flag_op, flags):
-        self.stored.append((msg_num, flag_op, flags))
+    def uid(self, cmd, *args):
+        if cmd == "FETCH":
+            return "OK", [(b"1 (RFC822 {123})", self._raw)]
+        self.stored.append(args)  # STORE
 
 
 def test_extract_body_prefers_plain():
@@ -119,9 +118,47 @@ def test_parser_for_sender_unknown_parser_id_falls_back():
 def test_backfill_criteria():
     from datetime import date
 
-    from imap.backfill import imap_date
-
-    since = imap_date(date(2026, 7, 5))
+    since = imap_ingest.imap_date(date(2026, 7, 5))
     assert since == "05-Jul-2026"
     senders = [{"address": "a@bank.cl"}]
     assert imap_ingest._search_criteria(senders, f"SINCE {since}") == '(SINCE 05-Jul-2026 FROM "a@bank.cl")'
+
+
+def test_poll_once_resumes_from_last_uid(tmp_path, monkeypatch):
+    """Sigue desde el último UID procesado (aunque el correo ya esté leído) y no avanza
+    más allá de uno que falló; si cambia UIDVALIDITY, vuelve a los últimos 3 días."""
+    import db
+
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    db.init_db()
+    ok = {4: True, 5: True, 6: True, 7: False, 8: True}
+    searches, processed = [], []
+
+    class Conn:
+        validity = b"111"
+
+        def response(self, code):
+            return code, [self.validity]
+
+        def uid(self, cmd, _charset, criteria):
+            searches.append(criteria)
+            return "OK", [b"4 5 6 7 8"]  # 4: "N:*" trae siempre el último aunque sea viejo
+
+        def close(self):
+            pass
+
+        def logout(self):
+            pass
+
+    conn = Conn()
+    monkeypatch.setattr(imap_ingest, "_connect", lambda: conn)
+    monkeypatch.setattr(imap_ingest, "_load_senders", lambda: [])
+    monkeypatch.setattr(imap_ingest, "_process_message",
+                        lambda c, uid, s: processed.append(int(uid)) or ok[int(uid)])
+    db.set_state("imap_last_uid", "111:4")
+    imap_ingest._poll_once()
+    assert searches[-1] == "(UID 5:*)" and processed == [5, 6, 7]  # 4 ya estaba; 7 falló → para
+    assert db.get_state("imap_last_uid") == "111:6"
+    conn.validity = b"222"
+    imap_ingest._poll_once()
+    assert searches[-1].startswith("(SINCE ")

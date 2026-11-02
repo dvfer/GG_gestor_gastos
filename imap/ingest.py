@@ -1,9 +1,10 @@
 """Ingesta de correos bancarios vía IMAP (Gmail) hacia el ledger.
 
-Revisa periódicamente los correos no leídos de una casilla Gmail (usando una
+Revisa periódicamente los correos nuevos de una casilla Gmail (usando una
 contraseña de aplicación), los parsea según el remitente (imap/config.json)
-y los guarda en la base de datos. Cada correo procesado se marca \\Seen para
-no volver a leerlo en el próximo ciclo.
+y los guarda en la base de datos. "Nuevo" = UID mayor al último procesado (se
+guarda en la DB), así que abrir el correo en el celular antes no hace que se
+pierda. Igual se marca \\Seen para que se note en Gmail.
 """
 
 import asyncio
@@ -13,6 +14,7 @@ import json
 import logging
 import os
 import re
+from datetime import date, timedelta
 from email.header import decode_header
 from email.message import Message
 from email.utils import parseaddr
@@ -36,6 +38,14 @@ def _connect() -> imaplib.IMAP4_SSL:
     conn.login(os.environ["IMAP_USER"], os.environ["IMAP_APP_PASSWORD"])
     conn.select(os.environ.get("IMAP_FOLDER", "INBOX"))
     return conn
+
+
+# IMAP exige meses en inglés; strftime('%b') depende del locale.
+_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+
+def imap_date(d: date) -> str:
+    return f"{d.day:02d}-{_MONTHS[d.month - 1]}-{d.year}"
 
 
 def _load_senders() -> list[dict]:
@@ -126,11 +136,12 @@ def _extract_body(msg: Message) -> str:
     return ""
 
 
-def _process_message(conn: imaplib.IMAP4_SSL, msg_num: bytes, senders: list[dict] | None = None) -> None:
-    typ, msg_data = conn.fetch(msg_num, "(RFC822)")
+def _process_message(conn: imaplib.IMAP4_SSL, msg_num: bytes, senders: list[dict] | None = None) -> bool:
+    """Procesa un correo por UID. False = falló y hay que reintentarlo en el próximo ciclo."""
+    typ, msg_data = conn.uid("FETCH", msg_num, "(RFC822)")
     if typ != "OK" or not msg_data or msg_data[0] is None:
         logger.warning("No se pudo leer el correo %s, se reintentará en el próximo ciclo", msg_num)
-        return
+        return False
 
     raw = msg_data[0][1]
     msg = email.message_from_bytes(raw)
@@ -145,14 +156,14 @@ def _process_message(conn: imaplib.IMAP4_SSL, msg_num: bytes, senders: list[dict
                                    message_id=(msg.get("Message-ID") or "").strip() or None)
         except Exception:
             logger.exception("Error guardando pago de tarjeta desde correo %r, se reintentará", subject)
-            return
+            return False
         logger.info("Pago de tarjeta guardado: %r", subject)
-        conn.store(msg_num, "+FLAGS", "\\Seen")
-        return
+        conn.uid("STORE", msg_num, "+FLAGS", "\\Seen")
+        return True
     if parsed["amount"] == 0:
         logger.info("Correo sin datos de transacción, se omite: %r", subject)
-        conn.store(msg_num, "+FLAGS", "\\Seen")
-        return
+        conn.uid("STORE", msg_num, "+FLAGS", "\\Seen")
+        return True
 
     try:
         movement_id = db.insert_movement(
@@ -169,25 +180,40 @@ def _process_message(conn: imaplib.IMAP4_SSL, msg_num: bytes, senders: list[dict
         )
     except Exception:
         logger.exception("Error guardando movimiento desde correo %r, se reintentará", subject)
-        return
+        return False
 
     if movement_id is None:
         logger.info("Correo ya estaba en el ledger, se omite: %r", subject)
     else:
         logger.info("Movimiento guardado desde correo (id=%s): %r", movement_id, subject)
-    conn.store(msg_num, "+FLAGS", "\\Seen")
+    conn.uid("STORE", msg_num, "+FLAGS", "\\Seen")
+    return True
 
 
-def _poll_once(base: str = "UNSEEN") -> None:
+def _poll_once(base: str | None = None) -> None:
+    """Sin base: correos con UID mayor al último procesado (o de los últimos 3 días si no hay
+    uno válido). Con base (backfill): ese criterio IMAP tal cual, ej. "SINCE 01-Oct-2026"."""
     senders = _load_senders()
     conn = _connect()
     try:
-        typ, data = conn.search(None, _search_criteria(senders, base))
+        # UIDVALIDITY cambia si Gmail renumera la carpeta: entonces el UID guardado no sirve
+        validity = (conn.response("UIDVALIDITY")[1] or [b"0"])[0].decode()
+        saved = (db.get_state("imap_last_uid") or "").split(":")
+        last = int(saved[1]) if len(saved) == 2 and saved[0] == validity else None
+        incremental = base is None
+        if incremental:
+            base = f"UID {last + 1}:*" if last is not None else f"SINCE {imap_date(date.today() - timedelta(days=3))}"
+        typ, data = conn.uid("SEARCH", None, _search_criteria(senders, base))
         if typ != "OK":
             logger.warning("Búsqueda IMAP falló: %s", typ)
             return
-        for msg_num in data[0].split():
-            _process_message(conn, msg_num, senders)
+        for uid in sorted(int(u) for u in data[0].split()):
+            if incremental and last is not None and uid <= last:
+                continue  # "N:*" siempre devuelve al menos el último correo
+            if not _process_message(conn, str(uid).encode(), senders):
+                break  # no avanzar más allá de un correo fallido: se reintenta desde él
+            if incremental:
+                db.set_state("imap_last_uid", f"{validity}:{uid}")
     finally:
         try:
             conn.close()

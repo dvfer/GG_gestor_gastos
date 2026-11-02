@@ -308,6 +308,17 @@ def save_statement(st: dict) -> int:
         return sid
 
 
+def get_state(key: str) -> Optional[str]:
+    with closing(_connect()) as conn:
+        row = conn.execute("SELECT value FROM state WHERE key = ?", (key,)).fetchone()
+        return row["value"] if row else None
+
+
+def set_state(key: str, value: str) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute("INSERT OR REPLACE INTO state (key, value) VALUES (?, ?)", (key, value))
+
+
 def insert_card_payment(card_type: str, currency: str, amount: float, datetime_str: str,
                         message_id: Optional[str] = None) -> Optional[int]:
     """Guarda un pago de tarjeta; None si el correo ya estaba (dedupe por Message-ID)."""

@@ -72,6 +72,12 @@ CREATE TABLE IF NOT EXISTS card_payments (
     message_id TEXT UNIQUE
 );
 
+-- Estado interno clave/valor (ej. imap_last_uid = 'UIDVALIDITY:UID' del último correo procesado)
+CREATE TABLE IF NOT EXISTS state (
+    key TEXT PRIMARY KEY,
+    value TEXT
+);
+
 CREATE TABLE IF NOT EXISTS statement_lines (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     statement_id INTEGER NOT NULL REFERENCES statements(id),

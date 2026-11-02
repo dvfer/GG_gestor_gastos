@@ -17,14 +17,6 @@ from datetime import date, timedelta
 import db
 from imap import ingest
 
-# IMAP exige meses en inglés; strftime('%b') depende del locale.
-_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
-
-
-def imap_date(d: date) -> str:
-    return f"{d.day:02d}-{_MONTHS[d.month - 1]}-{d.year}"
-
-
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--days", type=int, default=90, help="días hacia atrás (default 90)")
@@ -35,7 +27,7 @@ def main() -> None:
         raise SystemExit("Faltan IMAP_USER / IMAP_APP_PASSWORD en el entorno")
 
     db.init_db()
-    since = imap_date(date.today() - timedelta(days=args.days))
+    since = ingest.imap_date(date.today() - timedelta(days=args.days))
     logging.info("Buscando correos desde %s", since)
     ingest._poll_once(f"SINCE {since}")
 
