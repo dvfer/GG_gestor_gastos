@@ -47,7 +47,9 @@ def api(method: str, **params) -> dict:
         with urllib.request.urlopen(req, timeout=params.get("timeout", 0) + 15) as r:
             return json.load(r).get("result")
     except urllib.error.HTTPError as e:
-        # No loguear la URL: contiene el token
+        # No loguear la URL: contiene el token. 5xx = Telegram caído: ConnectionError → log de una línea
+        if e.code >= 500:
+            raise ConnectionError(f"Telegram {method}: {e.code}") from None
         raise RuntimeError(f"Telegram {method}: {e.code} {e.read().decode(errors='replace')[:200]}") from None
 
 

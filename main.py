@@ -39,7 +39,7 @@ async def root():
     return RedirectResponse("/dashboard")
 
 
-@app.get("/health")
+@app.api_route("/health", methods=["GET", "HEAD"])  # HEAD: monitores de uptime
 async def health_check():
     db_ok = db.check_connection()
     return {"status": "healthy" if db_ok else "unhealthy", "database": db_ok}
