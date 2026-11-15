@@ -173,3 +173,19 @@ def test_rule_matches_memo(tmp_path, monkeypatch):
     db.upsert_rule("ahorro vivienda", "Ahorro/Inversión", "Ahorro")
     cats = {m["amount"]: (m["category"], m["memo"]) for m in db.list_movements(10, 0)}
     assert cats == {10_000: ("Ahorro/Inversión", "ahorro vivienda"), 500_000: ("Sin categoría", None)}
+
+
+def test_excluded_movement_not_counted(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    db.init_db()
+    today = date.today()
+    day = today.strftime("%d/%m/%Y 12:00")
+    keep = db.insert_movement(10_000, "****3670", "JUMBO", day, "s", "b", is_credit=True, installments=2)
+    lent = db.insert_movement(90_000, "****3670", "PARIS", day, "s", "b", is_credit=True, installments=3)
+    assert db.update_movement(lent, excluded=True)
+    assert db.get_movement(lent)["excluded"] == 1 and db.get_movement(keep)["excluded"] == 0
+    assert [r["total"] for r in db.spending(today, today)] == [10_000]
+    assert [r["total"] for r in db.monthly_by_category(1)] == [10_000]
+    assert sum(db.installment_projection(today)[0].values()) == 10_000
+    db.update_movement(lent, excluded=False)
+    assert [r["total"] for r in db.spending(today, today)] == [100_000]

@@ -45,6 +45,7 @@ def init_db() -> None:
             ("movements", "notified_at", "TEXT"),
             ("movements", "memo", "TEXT"),
             ("movements", "note", "TEXT"),
+            ("movements", "excluded", "INTEGER NOT NULL DEFAULT 0"),
             ("statements", "paid_at", "TEXT"),
         ]:
             if col not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
@@ -94,7 +95,7 @@ def list_movements(limit: int, offset: int, movement_id: Optional[int] = None) -
     with closing(_connect()) as conn:
         rows = conn.execute(
             f"""
-            SELECT m.id, m.amount, m.card_type, m.merchant, m.memo, m.note, m.occurred_at, {_CREDIT_SQL} AS is_credit,
+            SELECT m.id, m.amount, m.card_type, m.merchant, m.memo, m.note, m.excluded, m.occurred_at, {_CREDIT_SQL} AS is_credit,
                    (SELECT c.label FROM cards c WHERE c.card_type = m.card_type) AS card_label,
                    m.installments, m.currency, {_CATEGORY_SQL} AS category,
                    {_SUBCATEGORY_SQL} AS subcategory, m.message_id, (m.message_id IS NOT NULL AND m.message_id NOT LIKE 'eecc:%') AS has_email, m.created_at
@@ -167,8 +168,9 @@ def update_movement(
     installments: Optional[int] = None,
     subcategory: Optional[str] = None,
     note: Optional[str] = None,
+    excluded: Optional[bool] = None,
 ) -> bool:
-    """Actualiza categoría+subcategoría (categoría vacía = volver a las reglas), cuotas y/o nota."""
+    """Actualiza categoría+subcategoría (categoría vacía = volver a las reglas), cuotas, nota y/o si se excluye."""
     sets, params = [], []
     if category is not None:
         category = category.strip() or None
@@ -180,6 +182,9 @@ def update_movement(
     if note is not None:
         sets.append("note = ?")
         params.append(note.strip()[:500] or None)
+    if excluded is not None:
+        sets.append("excluded = ?")
+        params.append(int(excluded))
     if not sets:
         return True
     with closing(_connect()) as conn, conn:
@@ -252,7 +257,7 @@ def spending(start: date, end: date) -> list[dict[str, Any]]:
             f"""
             SELECT {_CREDIT_SQL} AS is_credit, m.currency, SUM(m.amount) AS total, COUNT(*) AS n
             FROM movements m
-            WHERE date(COALESCE(m.occurred_at, m.created_at)) BETWEEN ? AND ?
+            WHERE NOT m.excluded AND date(COALESCE(m.occurred_at, m.created_at)) BETWEEN ? AND ?
             GROUP BY 1, 2
             """,
             (start.isoformat(), end.isoformat()),
@@ -268,7 +273,7 @@ def monthly_by_category(months: int) -> list[dict[str, Any]]:
             SELECT {_MONTH_SQL} AS month, {_CATEGORY_SQL} AS category, {_SUBCATEGORY_SQL} AS subcategory,
                    {_CREDIT_SQL} AS is_credit, SUM(m.amount) AS total
             FROM {_FROM_SQL}
-            WHERE m.currency = 'CLP'
+            WHERE m.currency = 'CLP' AND NOT m.excluded
               AND {_MONTH_SQL} >= strftime('%Y-%m', 'now', 'localtime', 'start of month', ?)
             GROUP BY 1, 2, 3, 4  -- por posición: los alias chocan con las columnas m.category/m.subcategory
             ORDER BY month, total DESC
@@ -424,7 +429,7 @@ def installment_projection(today: Optional[date] = None) -> tuple[dict[str, floa
         rows = conn.execute(
             f"""
             SELECT m.card_type, m.amount, COALESCE(m.occurred_at, m.created_at) AS day, m.installments
-            FROM movements m WHERE {_CREDIT_SQL} = 1 AND m.currency = 'CLP'
+            FROM movements m WHERE {_CREDIT_SQL} = 1 AND m.currency = 'CLP' AND NOT m.excluded
             """
         ).fetchall()
         statements = [dict(r) for r in conn.execute(

@@ -35,6 +35,8 @@ input, select, button { font: inherit; color: var(--ink); background: var(--page
 input[type=number] { width: 64px; }
 button { cursor: pointer; }
 .muted { color: var(--muted); }
+tr.excluded td { opacity: .5; text-decoration: line-through; }
+tr.excluded td:has(input) { text-decoration: none; }
 .scroll { max-height: 480px; overflow: auto; }
 form.inline { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
 .toolbar { display: flex; gap: 8px; align-items: center; margin-bottom: 16px; }
