@@ -70,6 +70,7 @@ class CategoryRule(BaseModel):
 
 class Budget(BaseModel):
     category: str = Field(..., min_length=1, max_length=60)
+    subcategory: Optional[str] = Field(None, max_length=60, description="Vacío = toda la categoría")
     amount: float = Field(..., gt=0, description="Tope mensual en CLP")
 
 
@@ -114,13 +115,13 @@ async def get_budgets():
 
 @app.put("/budgets")
 async def put_budget(budget: Budget):
-    db.upsert_budget(budget.category, budget.amount)
+    db.upsert_budget(budget.category, budget.amount, budget.subcategory)
     return {"status": "success"}
 
 
 @app.delete("/budgets/{category}")
-async def delete_budget(category: str):
-    db.delete_budget(category)
+async def delete_budget(category: str, subcategory: Optional[str] = None):
+    db.delete_budget(category, subcategory)
     return {"status": "success"}
 
 

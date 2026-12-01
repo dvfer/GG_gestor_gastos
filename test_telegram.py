@@ -110,3 +110,12 @@ def test_budget(bot):
 
     tg.handle_message({"chat": {"id": 42}, "text": "/presupuesto"}, today_fn=lambda: today)
     assert "🔴 Delivery" in bot[-1][1]["text"]
+
+
+def test_budget_subcategory(bot):
+    db.upsert_budget("Ocio", 20_000, "Steam")
+    db.upsert_budget("Ocio", 100_000)
+    mid = db.insert_movement(25_000, "****3670", "KUSHKI", "10/10/2026 21:00", "s", "b")
+    tg.handle_update({"message": {"chat": {"id": 42}, "text": "Ocio / Steam", "reply_to_message": {"text": f"#{mid}"}}})
+    text = bot[-1][1]["text"]
+    assert "🔴 Ocio › Steam: $25.000 de $20.000" in text and "Ocio: $25.000 de $100.000" in text

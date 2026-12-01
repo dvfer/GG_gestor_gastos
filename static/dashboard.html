@@ -250,17 +250,18 @@ function drawBudgets(budgets, monthly, axis, thisMonth) {
   }
   const now = new Date();
   const pace = now.getDate() / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const spent = (cat, m) => monthly.filter(r => r.month === m && r.category.toLowerCase() === cat.toLowerCase())
-    .reduce((a, r) => a + r.total, 0);
+  const low = v => (v ?? '').toLowerCase();
+  const spent = (b, m) => monthly.filter(r => r.month === m && low(r.category) === low(b.category)
+    && (!b.subcategory || low(r.subcategory) === low(b.subcategory))).reduce((a, r) => a + r.total, 0);
   box.replaceChildren(...budgets.map(b => {
-    const s = spent(b.category, thisMonth), ratio = s / b.amount;
+    const s = spent(b, thisMonth), ratio = s / b.amount;
     const state = ratio > 1 ? 'over' : ratio > pace ? 'ahead' : 'ok';
     const text = ratio > 1 ? `te pasaste por ${clp.format(s - b.amount)}` : `quedan ${clp.format(b.amount - s)}`;
     const past = axis.slice(0, -1);
-    const overs = past.filter(m => spent(b.category, m) > b.amount).length;
+    const overs = past.filter(m => spent(b, m) > b.amount).length;
     return el('div', { className: `budget ${state}` },
       el('div', { className: 'budget-head' },
-        el('strong', { textContent: b.category }),
+        el('strong', { textContent: b.subcategory ? `${b.category} › ${b.subcategory}` : b.category }),
         el('span', { textContent: `${clp.format(s)} de ${clp.format(b.amount)} (${Math.round(ratio * 100)}%) · ${text}` })),
       el('div', { className: 'budget-bar', ariaHidden: 'true' },
         el('div', { className: 'fill', style: `width:${Math.min(ratio, 1) * 100}%` }),

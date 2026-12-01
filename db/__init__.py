@@ -51,6 +51,12 @@ def init_db() -> None:
             if col not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
                 conn.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
         conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_movements_message_id ON movements (message_id)")
+        # budgets nació sin subcategoría (PK = category): recrear con la PK nueva conservando los montos
+        if "subcategory" not in {r["name"] for r in conn.execute("PRAGMA table_info(budgets)")}:
+            with open(SCHEMA_PATH, encoding="utf-8") as f:
+                conn.executescript("ALTER TABLE budgets RENAME TO budgets_old;" + f.read()
+                                   + "INSERT INTO budgets (category, amount) SELECT category, amount FROM budgets_old;"
+                                   + "DROP TABLE budgets_old;")
 
 
 def _parse_occurred_at(datetime_str: Optional[str]) -> Optional[str]:
@@ -226,21 +232,23 @@ def delete_rule(pattern: str) -> None:
 
 def list_budgets() -> list[dict[str, Any]]:
     with closing(_connect()) as conn:
-        return [dict(r) for r in conn.execute("SELECT category, amount FROM budgets ORDER BY category")]
+        return [dict(r) for r in conn.execute(
+            "SELECT category, NULLIF(subcategory, '') AS subcategory, amount FROM budgets ORDER BY category, subcategory"
+        )]
 
 
-def upsert_budget(category: str, amount: float) -> None:
+def upsert_budget(category: str, amount: float, subcategory: Optional[str] = None) -> None:
     with closing(_connect()) as conn, conn:
         conn.execute(
-            "INSERT INTO budgets (category, amount) VALUES (?, ?) "
-            "ON CONFLICT(category) DO UPDATE SET amount = excluded.amount",
-            (category.strip(), amount),
+            "INSERT INTO budgets (category, subcategory, amount) VALUES (?, ?, ?) "
+            "ON CONFLICT(category, subcategory) DO UPDATE SET amount = excluded.amount",
+            (category.strip(), (subcategory or "").strip(), amount),
         )
 
 
-def delete_budget(category: str) -> None:
+def delete_budget(category: str, subcategory: Optional[str] = None) -> None:
     with closing(_connect()) as conn, conn:
-        conn.execute("DELETE FROM budgets WHERE category = ?", (category,))
+        conn.execute("DELETE FROM budgets WHERE category = ? AND subcategory = ?", (category, subcategory or ""))
 
 
 def budget_status(month: str) -> list[dict[str, Any]]:
@@ -248,12 +256,13 @@ def budget_status(month: str) -> list[dict[str, Any]]:
     with closing(_connect()) as conn:
         return [dict(r) for r in conn.execute(
             f"""
-            SELECT b.category, b.amount, COALESCE(SUM(x.amount), 0) AS spent
+            SELECT b.category, NULLIF(b.subcategory, '') AS subcategory, b.amount, COALESCE(SUM(x.amount), 0) AS spent
             FROM budgets b LEFT JOIN (
-                SELECT {_CATEGORY_SQL} AS category, m.amount FROM {_FROM_SQL}
+                SELECT {_CATEGORY_SQL} AS category, {_SUBCATEGORY_SQL} AS subcategory, m.amount FROM {_FROM_SQL}
                 WHERE m.currency = 'CLP' AND NOT m.excluded AND {_MONTH_SQL} = ?
             ) x ON x.category = b.category COLLATE NOCASE
-            GROUP BY b.category ORDER BY b.category
+               AND (b.subcategory = '' OR x.subcategory = b.subcategory COLLATE NOCASE)
+            GROUP BY b.category, b.subcategory ORDER BY b.category, b.subcategory
             """,
             (month,),
         )]

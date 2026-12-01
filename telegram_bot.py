@@ -92,15 +92,19 @@ def _budget_line(b: dict, today: date, month: str) -> str:
     icon = "🔴" if ratio > 1 else "🟡" if ratio > pace else "🟢"
     rest = (f"te pasaste por {_clp(b['spent'] - b['amount'])}" if ratio > 1
             else f"quedan {_clp(b['amount'] - b['spent'])}")
-    return html.escape(f"{icon} {b['category']}: {_clp(b['spent'])} de {_clp(b['amount'])} "
+    name = f"{b['category']} › {b['subcategory']}" if b["subcategory"] else b["category"]
+    return html.escape(f"{icon} {name}: {_clp(b['spent'])} de {_clp(b['amount'])} "
                        f"({round(ratio * 100)}%) · {rest}")
 
 
 def _budget_note(m: dict, today_fn=date.today) -> str:
-    """Línea de presupuesto de la categoría del movimiento (en su mes), o '' si no tiene."""
-    month = _month_of(m)
-    b = next((b for b in db.budget_status(month) if b["category"].lower() == m["category"].lower()), None)
-    return f"\n{_budget_line(b, today_fn(), month)}" if b and m["currency"] == "CLP" else ""
+    """Presupuestos que tocan al movimiento (su categoría y su subcategoría, en su mes), o '' si no hay."""
+    month, low = _month_of(m), lambda v: (v or "").lower()
+    hits = [b for b in db.budget_status(month) if low(b["category"]) == low(m["category"])
+            and (not b["subcategory"] or low(b["subcategory"]) == low(m["subcategory"]))]
+    if not hits or m["currency"] != "CLP":
+        return ""
+    return "".join(f"\n{_budget_line(b, today_fn(), month)}" for b in hits)
 
 
 def budget_summary(today: date) -> str | None:

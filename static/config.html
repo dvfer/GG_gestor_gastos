@@ -22,13 +22,14 @@
 
   <div class="card wide">
     <h2>Presupuestos mensuales</h2>
-    <p class="muted">Tope de gasto al mes por categoría (CLP). El dashboard muestra cuánto llevas y si te pasaste. Edita el monto y se guarda al salir del campo.</p>
+    <p class="muted">Tope de gasto al mes por categoría, o por subcategoría si la indicas (CLP). El dashboard muestra cuánto llevas y si te pasaste. Edita el monto y se guarda al salir del campo.</p>
     <form class="inline" id="budget-form">
-      <input name="category" placeholder="Categoría (ej. Delivery)" list="categories" required aria-label="Categoría">
+      <input name="category" placeholder="Categoría (ej. Ocio)" list="categories" required aria-label="Categoría">
+      <input name="subcategory" placeholder="Subcategoría, opcional (ej. Steam)" aria-label="Subcategoría">
       <input name="amount" type="number" min="1" step="1" placeholder="Monto" required aria-label="Monto mensual" style="width:120px">
       <button>Guardar presupuesto</button>
     </form>
-    <table><thead><tr><th>Categoría</th><th>Monto mensual</th><th></th></tr></thead><tbody id="budgets"></tbody></table>
+    <table><thead><tr><th>Categoría</th><th>Subcategoría</th><th>Monto mensual</th><th></th></tr></thead><tbody id="budgets"></tbody></table>
   </div>
 
   <div class="card wide">
@@ -111,8 +112,9 @@ async function loadRules() {
   }));
   const fill = (id, values) => document.getElementById(id).replaceChildren(
     ...[...new Set(values.filter(Boolean))].sort().map(v => el('option', { value: v })));
-  fill('categories', [...rules.map(r => r.category), ...(await ledgerCats)].filter(c => c !== 'Sin categoría'));
-  subIndex = subcategoryIndex(rules);
+  const ledger = await ledgerRows;
+  fill('categories', [...rules, ...ledger].map(r => r.category).filter(c => c !== 'Sin categoría'));
+  subIndex = subcategoryIndex([...rules, ...ledger]);
 }
 
 document.getElementById('rule-form').onsubmit = async e => {
@@ -131,26 +133,29 @@ async function loadBudgets() {
     const status = el('span', { className: 'muted' });
     amount.onchange = async () => {
       if (!amount.reportValidity()) return;
-      await api('/budgets', { method: 'PUT', body: JSON.stringify({ category: b.category, amount: +amount.value }) })
+      await api('/budgets', { method: 'PUT', body: JSON.stringify({ category: b.category, subcategory: b.subcategory, amount: +amount.value }) })
         .then(() => status.textContent = 'guardado', err => alert(err.message));
     };
     const del = el('button', { textContent: 'Eliminar' });
-    del.onclick = async () => { await api(`/budgets/${encodeURIComponent(b.category)}`, { method: 'DELETE' }); loadBudgets(); };
-    return el('tr', {}, el('td', { textContent: b.category }), el('td', {}, amount), el('td', {}, del, ' ', status));
+    del.onclick = async () => { await api(`/budgets/${encodeURIComponent(b.category)}?${new URLSearchParams({ subcategory: b.subcategory ?? '' })}`, { method: 'DELETE' }); loadBudgets(); };
+    return el('tr', {}, el('td', { textContent: b.category }), el('td', { textContent: b.subcategory ?? '—' }), el('td', {}, amount), el('td', {}, del, ' ', status));
   }));
 }
 
 document.getElementById('budget-form').onsubmit = async e => {
   e.preventDefault();
   const f = new FormData(e.target);
-  await api('/budgets', { method: 'PUT', body: JSON.stringify({ category: f.get('category'), amount: +f.get('amount') }) })
+  await api('/budgets', { method: 'PUT', body: JSON.stringify({ category: f.get('category'), subcategory: f.get('subcategory'), amount: +f.get('amount') }) })
     .catch(err => alert(err.message));
   e.target.reset();
   loadBudgets();
 };
 
+const budgetForm = document.getElementById('budget-form');
+linkSubcategory(budgetForm.subcategory, () => budgetForm.category.value, () => subIndex);
+
 // Categorías también desde el ledger (las puestas a mano no tienen regla, ej. GastoHormiga)
-const ledgerCats = api('/summary?months=12').then(s => s.monthly.map(r => r.category));
+const ledgerRows = api('/summary?months=12').then(s => s.monthly);
 
 Promise.all([loadCards(), loadRules(), loadBudgets()]).catch(err => alert(err.message));
 </script>

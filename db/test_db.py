@@ -196,8 +196,32 @@ def test_budgets(tmp_path, monkeypatch):
     db.init_db()
     db.upsert_budget(" Delivery ", 50_000)
     db.upsert_budget("delivery", 60_000)  # misma categoría sin distinguir mayúsculas → actualiza
-    assert db.list_budgets() == [{"category": "Delivery", "amount": 60_000}]
+    db.upsert_budget("Ocio", 20_000, "Steam")
+    assert db.list_budgets() == [{"category": "Delivery", "subcategory": None, "amount": 60_000},
+                                 {"category": "Ocio", "subcategory": "Steam", "amount": 20_000}]
     with pytest.raises(sqlite3.IntegrityError):
         db.upsert_budget("Ocio", 0)
+
+    db.upsert_rule("KUSHKI", "Ocio", "Steam")
+    db.upsert_rule("TICKETPLUS", "Ocio")
+    db.insert_movement(15_000, "****1", "PAGO ONLINE KUSHKI", "05/02/2026 10:00", "s", "b")
+    db.insert_movement(30_000, "****1", "TICKETPLUS", "06/02/2026 10:00", "s", "b")
+    db.upsert_budget("Ocio", 100_000)
+    status = {(b["category"], b["subcategory"]): b["spent"] for b in db.budget_status("2026-02")}
+    assert status == {("Delivery", None): 0, ("Ocio", None): 45_000, ("Ocio", "Steam"): 15_000}
+
     db.delete_budget("DELIVERY")
-    assert db.list_budgets() == []
+    db.delete_budget("Ocio", "steam")
+    assert db.list_budgets() == [{"category": "Ocio", "subcategory": None, "amount": 100_000}]
+
+
+def test_budgets_migration(tmp_path, monkeypatch):
+    path = tmp_path / "t.db"
+    monkeypatch.setenv("DB_PATH", str(path))
+    with sqlite3.connect(path) as conn:  # formato original: PK = category, sin subcategoría
+        conn.execute("CREATE TABLE budgets (category TEXT PRIMARY KEY COLLATE NOCASE, amount NUMERIC NOT NULL)")
+        conn.execute("INSERT INTO budgets VALUES ('Delivery', 50000)")
+    db.init_db()
+    db.init_db()  # idempotente
+    db.upsert_budget("Delivery", 10_000, "GoodMeal")
+    assert [b["subcategory"] for b in db.list_budgets()] == [None, "GoodMeal"]
