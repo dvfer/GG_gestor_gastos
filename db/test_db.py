@@ -189,3 +189,15 @@ def test_excluded_movement_not_counted(tmp_path, monkeypatch):
     assert sum(db.installment_projection(today)[0].values()) == 10_000
     db.update_movement(lent, excluded=False)
     assert [r["total"] for r in db.spending(today, today)] == [100_000]
+
+
+def test_budgets(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    db.init_db()
+    db.upsert_budget(" Delivery ", 50_000)
+    db.upsert_budget("delivery", 60_000)  # misma categoría sin distinguir mayúsculas → actualiza
+    assert db.list_budgets() == [{"category": "Delivery", "amount": 60_000}]
+    with pytest.raises(sqlite3.IntegrityError):
+        db.upsert_budget("Ocio", 0)
+    db.delete_budget("DELIVERY")
+    assert db.list_budgets() == []

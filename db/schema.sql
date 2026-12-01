@@ -92,3 +92,9 @@ CREATE TABLE IF NOT EXISTS statement_lines (
     installments INTEGER NOT NULL DEFAULT 1,
     installment_amount NUMERIC NOT NULL -- cargo de este mes
 );
+
+-- Presupuesto mensual por categoría (CLP). Se compara contra el gasto del mes en el dashboard.
+CREATE TABLE IF NOT EXISTS budgets (
+    category TEXT PRIMARY KEY COLLATE NOCASE,
+    amount NUMERIC NOT NULL CHECK (amount > 0)
+);

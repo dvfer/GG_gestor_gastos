@@ -91,3 +91,22 @@ def test_spending_query(bot):
     assert tg.answer_spending("hola", today) is None
     tg.handle_message({"chat": {"id": 42}, "text": "cuanto gaste con credito hoy"}, today_fn=lambda: today)
     assert "$30.000" in bot[-1][1]["text"]
+
+
+def test_budget(bot):
+    today = date(2026, 10, 10)  # día 10 de 31 → ritmo ~32%
+    db.upsert_budget("Delivery", 50_000)
+    db.insert_movement(40_000, "****3670", "RAPPI", "05/10/2026 20:00", "s", "b")
+    mid = db.insert_movement(15_000, "****3670", "PEDIDOSYA", "10/10/2026 21:00", "s", "b")
+    db.update_movement(mid - 1, category="Delivery")
+
+    tg.send_pending(today)
+    method, p = bot[0]
+    assert method == "sendMessage" and "🟡 Delivery: $40.000 de $50.000 (80%) · quedan $10.000" in p["text"]
+
+    _press(f"c|{mid}|delivery")  # sin distinguir mayúsculas
+    edit = next(p for m, p in reversed(bot) if m == "editMessageText")
+    assert "🔴 Delivery: $55.000 de $50.000 (110%) · te pasaste por $5.000" in edit["text"]
+
+    tg.handle_message({"chat": {"id": 42}, "text": "/presupuesto"}, today_fn=lambda: today)
+    assert "🔴 Delivery" in bot[-1][1]["text"]

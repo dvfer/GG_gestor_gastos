@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<nav><h1>GG · Gestor de Gastos</h1><a href="/dashboard">Dashboard</a><a href="/movements">Movimientos</a><a href="/statements-view">Estados de cuenta</a><a href="/config" aria-current="page">Configuración</a></nav>
+<nav><h1>GG · Gestor de Gastos</h1><a href="/dashboard">Dashboard</a><a href="/movements">Movimientos</a><a href="/insights">Insights</a><a href="/statements-view">Estados de cuenta</a><a href="/config" aria-current="page">Configuración</a></nav>
 
 <div class="grid">
   <div class="card wide">
@@ -18,6 +18,17 @@
       <thead><tr><th>Número</th><th>Nombre</th><th>Tipo</th><th class="num">Movimientos</th><th></th></tr></thead>
       <tbody id="cards"></tbody>
     </table>
+  </div>
+
+  <div class="card wide">
+    <h2>Presupuestos mensuales</h2>
+    <p class="muted">Tope de gasto al mes por categoría (CLP). El dashboard muestra cuánto llevas y si te pasaste. Edita el monto y se guarda al salir del campo.</p>
+    <form class="inline" id="budget-form">
+      <input name="category" placeholder="Categoría (ej. Delivery)" list="categories" required aria-label="Categoría">
+      <input name="amount" type="number" min="1" step="1" placeholder="Monto" required aria-label="Monto mensual" style="width:120px">
+      <button>Guardar presupuesto</button>
+    </form>
+    <table><thead><tr><th>Categoría</th><th>Monto mensual</th><th></th></tr></thead><tbody id="budgets"></tbody></table>
   </div>
 
   <div class="card wide">
@@ -100,7 +111,7 @@ async function loadRules() {
   }));
   const fill = (id, values) => document.getElementById(id).replaceChildren(
     ...[...new Set(values.filter(Boolean))].sort().map(v => el('option', { value: v })));
-  fill('categories', rules.map(r => r.category));
+  fill('categories', [...rules.map(r => r.category), ...(await ledgerCats)].filter(c => c !== 'Sin categoría'));
   subIndex = subcategoryIndex(rules);
 }
 
@@ -112,7 +123,36 @@ document.getElementById('rule-form').onsubmit = async e => {
   loadRules();
 };
 
-Promise.all([loadCards(), loadRules()]).catch(err => alert(err.message));
+async function loadBudgets() {
+  const budgets = await api('/budgets');
+  document.getElementById('budgets').replaceChildren(...budgets.map(b => {
+    const amount = el('input', { type: 'number', min: 1, step: 1, value: b.amount, required: true, style: 'width:120px' });
+    amount.setAttribute('aria-label', `Presupuesto de ${b.category}`);
+    const status = el('span', { className: 'muted' });
+    amount.onchange = async () => {
+      if (!amount.reportValidity()) return;
+      await api('/budgets', { method: 'PUT', body: JSON.stringify({ category: b.category, amount: +amount.value }) })
+        .then(() => status.textContent = 'guardado', err => alert(err.message));
+    };
+    const del = el('button', { textContent: 'Eliminar' });
+    del.onclick = async () => { await api(`/budgets/${encodeURIComponent(b.category)}`, { method: 'DELETE' }); loadBudgets(); };
+    return el('tr', {}, el('td', { textContent: b.category }), el('td', {}, amount), el('td', {}, del, ' ', status));
+  }));
+}
+
+document.getElementById('budget-form').onsubmit = async e => {
+  e.preventDefault();
+  const f = new FormData(e.target);
+  await api('/budgets', { method: 'PUT', body: JSON.stringify({ category: f.get('category'), amount: +f.get('amount') }) })
+    .catch(err => alert(err.message));
+  e.target.reset();
+  loadBudgets();
+};
+
+// Categorías también desde el ledger (las puestas a mano no tienen regla, ej. GastoHormiga)
+const ledgerCats = api('/summary?months=12').then(s => s.monthly.map(r => r.category));
+
+Promise.all([loadCards(), loadRules(), loadBudgets()]).catch(err => alert(err.message));
 </script>
 </body>
 </html>

@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GG · Insights</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<nav><h1>GG · Gestor de Gastos</h1><a href="/dashboard">Dashboard</a><a href="/movements">Movimientos</a><a href="/insights" aria-current="page">Insights</a><a href="/statements-view">Estados de cuenta</a><a href="/config">Configuración</a></nav>
+
+<div class="grid">
+  <div class="card wide"><div class="toolbar"><h2 style="margin:0">Historial por categoría</h2>
+    <select id="months" aria-label="Período">
+      <option value="6" selected>Últimos 6 meses</option>
+      <option value="12">Últimos 12 meses</option>
+      <option value="24">Últimos 24 meses</option>
+    </select></div>
+    <p class="muted">Todas las categorías, sin agrupar en "Otros". Más oscuro = más gasto. Clic en un monto para ver sus movimientos;
+      clic en la categoría para ver su detalle abajo. El promedio es de los meses cerrados (el mes actual va en curso). Solo CLP.</p>
+    <div class="scroll"><table id="history"></table></div></div>
+
+  <div class="card wide"><h2 id="detail-title">Detalle</h2>
+    <div class="tiles" id="detail-kpis"></div>
+    <div class="pies">
+      <div><h3>Por subcategoría y mes</h3><div class="chart"><canvas id="c-detail" aria-label="Gasto de la categoría por subcategoría y mes" role="img"></canvas></div></div>
+      <div><h3>Comercios con más gasto en el período</h3><div class="scroll" style="max-height:300px"><table>
+        <thead><tr><th>Comercio</th><th class="num">Movs.</th><th class="num">Total</th></tr></thead>
+        <tbody id="merchants"></tbody></table></div></div>
+    </div></div>
+</div>
+
+<script src="/static/common.js"></script>
+<script>
+const clp = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP', maximumFractionDigits: 0 });
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+const SERIES = ['--s1','--s2','--s3','--s4','--s5','--s6','--s7','--s8'];
+const monthLabel = m => new Date(+m.slice(0, 4), +m.slice(5, 7) - 1, 1).toLocaleDateString('es-CL', { month: 'short', year: '2-digit' });
+const ym = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+const lastDay = m => ym(new Date(+m.slice(0, 4), +m.slice(5, 7), 1)) + '-01';  // 1º del mes siguiente…
+const monthEnd = m => new Date(new Date(lastDay(m)) - 864e5).toISOString().slice(0, 10);  // …menos un día
+const movementsLink = (cat, from, to) => `/movements?${new URLSearchParams({ category: cat, from, to })}`;
+
+let monthly = [], movements = [], axis = [], selected = null, chart;
+
+async function load() {
+  const months = +document.getElementById('months').value;
+  const now = new Date();
+  axis = [];
+  for (let i = months - 1; i >= 0; i--) axis.push(ym(new Date(now.getFullYear(), now.getMonth() - i, 1)));
+  if (!movements.length) movements = (await api('/expenses?limit=10000')).data;
+  monthly = (await api(`/summary?months=${months}`)).monthly;
+  drawHistory();
+  drawDetail();
+}
+
+const sumBy = (rows, key) => rows.reduce((acc, r) => (acc[key(r)] = (acc[key(r)] || 0) + r.total, acc), {});
+
+function drawHistory() {
+  const byCell = sumBy(monthly, r => `${r.category}|${r.month}`);
+  const totals = sumBy(monthly, r => r.category);
+  const cats = Object.keys(totals).sort((a, b) => totals[b] - totals[a]);
+  if (!cats.includes(selected)) selected = cats[0] ?? null;
+  const closed = axis.slice(0, -1), current = axis.at(-1);
+  const max = Math.max(1, ...Object.values(byCell));
+  const avg = c => closed.reduce((a, m) => a + (byCell[`${c}|${m}`] || 0), 0) / (closed.length || 1);
+
+  const head = el('tr', {}, el('th', { textContent: 'Categoría' }),
+    ...axis.map(m => el('th', { className: 'num', textContent: monthLabel(m) })),
+    el('th', { className: 'num', textContent: 'Total' }), el('th', { className: 'num', textContent: 'Promedio' }),
+    el('th', { className: 'num', textContent: 'Mes actual vs prom.' }));
+  const rows = cats.map(c => {
+    const name = el('button', { className: 'sort', textContent: c, onclick: () => { selected = c; drawHistory(); drawDetail(); } });
+    if (c === selected) name.setAttribute('aria-pressed', 'true');
+    const a = avg(c), cur = byCell[`${c}|${current}`] || 0;
+    const delta = a ? Math.round((cur / a - 1) * 100) : null;
+    return el('tr', { className: c === selected ? 'selected' : '' }, el('td', {}, name),
+      ...axis.map(m => {
+        const v = byCell[`${c}|${m}`] || 0;
+        return el('td', { className: 'num heat', style: `--heat:${Math.round(v / max * 55)}%` },
+          v ? el('a', { href: movementsLink(c, `${m}-01`, monthEnd(m)), textContent: clp.format(v) }) : '·');
+      }),
+      el('td', { className: 'num', textContent: clp.format(totals[c]) }),
+      el('td', { className: 'num', textContent: clp.format(a) }),
+      el('td', { className: 'num', textContent: delta === null ? '—' : `${delta > 0 ? '+' : ''}${delta}%` }));
+  });
+  const monthTotals = sumBy(monthly, r => r.month);
+  const foot = el('tr', {}, el('th', { textContent: 'Total' }),
+    ...axis.map(m => el('th', { className: 'num', textContent: clp.format(monthTotals[m] || 0) })),
+    el('th', { className: 'num', textContent: clp.format(Object.values(totals).reduce((a, b) => a + b, 0)) }),
+    el('th', { className: 'num', textContent: clp.format(closed.reduce((a, m) => a + (monthTotals[m] || 0), 0) / (closed.length || 1)) }),
+    el('th'));
+  document.getElementById('history').replaceChildren(el('thead', {}, head), el('tbody', {}, ...rows), el('tfoot', {}, foot));
+}
+
+function drawDetail() {
+  const c = selected;
+  document.getElementById('detail-title').textContent = c ? `Detalle: ${c}` : 'Detalle';
+  const rows = monthly.filter(r => r.category === c);
+  const byMonth = sumBy(rows, r => r.month);
+  const closed = axis.slice(0, -1);
+  const total = Object.values(byMonth).reduce((a, b) => a + b, 0);
+  const peak = axis.reduce((best, m) => (byMonth[m] || 0) > (byMonth[best] || 0) ? m : best, axis[0]);
+  const tile = (label, value) => el('div', { className: 'card tile' },
+    el('div', { className: 'label', textContent: label }), el('div', { className: 'value', textContent: value }));
+  document.getElementById('detail-kpis').replaceChildren(
+    tile('Total del período', clp.format(total)),
+    tile('Promedio mensual', clp.format(closed.reduce((a, m) => a + (byMonth[m] || 0), 0) / (closed.length || 1))),
+    tile(`Mes más alto (${monthLabel(peak)})`, clp.format(byMonth[peak] || 0)),
+    tile('Mes actual (en curso)', clp.format(byMonth[axis.at(-1)] || 0)));
+
+  const subTotals = sumBy(rows, r => r.subcategory ?? 'Sin subcategoría');
+  const subs = Object.keys(subTotals).sort((a, b) => subTotals[b] - subTotals[a]);
+  const bySub = sumBy(rows, r => `${r.subcategory ?? 'Sin subcategoría'}|${r.month}`);
+  const muted = css('--muted');
+  chart?.destroy();
+  chart = new Chart(document.getElementById('c-detail'), {
+    type: 'bar',
+    data: { labels: axis.map(monthLabel), datasets: subs.map((s, i) => ({
+      label: s, data: axis.map(m => bySub[`${s}|${m}`] || 0),
+      backgroundColor: css(SERIES[i % SERIES.length]), borderColor: css('--surface'), borderWidth: { top: 2 },
+      borderSkipped: 'bottom', maxBarThickness: 40,
+    })) },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { display: subs.length > 1, position: 'top', align: 'start', labels: { color: css('--ink-2'), boxWidth: 12, boxHeight: 12 } },
+        tooltip: { callbacks: { label: x => `${x.dataset.label}: ${clp.format(x.parsed.y)}` } },
+      },
+      scales: {
+        x: { stacked: true, grid: { display: false }, border: { color: css('--axis') }, ticks: { color: muted } },
+        y: { stacked: true, beginAtZero: true, grid: { color: css('--grid') }, border: { display: false },
+             ticks: { color: muted, callback: v => clp.format(v) } },
+      },
+    },
+  });
+
+  // Comercios: del ledger completo, mismo filtro que los gráficos (CLP, sin excluidos, dentro del período)
+  const from = `${axis[0]}-01`;
+  const merchants = {};
+  movements.filter(m => m.category === c && m.currency === 'CLP' && !m.excluded && (m.occurred_at ?? m.created_at) >= from)
+    .forEach(m => { const k = m.merchant ?? '—'; (merchants[k] ??= { n: 0, total: 0 }).n++; merchants[k].total += m.amount; });
+  const top = Object.entries(merchants).sort((a, b) => b[1].total - a[1].total).slice(0, 15);
+  document.getElementById('merchants').replaceChildren(...top.map(([name, v]) => el('tr', {},
+    el('td', {}, el('a', { href: `/movements?${new URLSearchParams({ category: c, q: name === '—' ? '' : name, from })}`, textContent: name })),
+    el('td', { className: 'num', textContent: v.n }), el('td', { className: 'num', textContent: clp.format(v.total) }))));
+}
+
+document.getElementById('months').onchange = () => load().catch(err => alert(err.message));
+matchMedia('(prefers-color-scheme: dark)').onchange = drawDetail;
+load().catch(err => alert(err.message));
+</script>
+</body>
+</html>

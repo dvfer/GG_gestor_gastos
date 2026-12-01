@@ -68,6 +68,11 @@ class CategoryRule(BaseModel):
     old_pattern: Optional[str] = Field(None, description="Al editar: patrón actual de la regla")
 
 
+class Budget(BaseModel):
+    category: str = Field(..., min_length=1, max_length=60)
+    amount: float = Field(..., gt=0, description="Tope mensual en CLP")
+
+
 class CardConfig(BaseModel):
     card_type: str = Field(..., pattern=r"^\*{4}\d{4}$", description="****XXXX")
     label: Optional[str] = Field(None, max_length=40)
@@ -99,6 +104,23 @@ async def put_rule(rule: CategoryRule):
 @app.delete("/rules/{pattern}")
 async def delete_rule(pattern: str):
     db.delete_rule(pattern)
+    return {"status": "success"}
+
+
+@app.get("/budgets")
+async def get_budgets():
+    return db.list_budgets()
+
+
+@app.put("/budgets")
+async def put_budget(budget: Budget):
+    db.upsert_budget(budget.category, budget.amount)
+    return {"status": "success"}
+
+
+@app.delete("/budgets/{category}")
+async def delete_budget(category: str):
+    db.delete_budget(category)
     return {"status": "success"}
 
 
@@ -203,7 +225,7 @@ async def _no_stale_ui(request, call_next):
     # Que el navegador revalide HTML/JS/CSS en cada carga (ETag → 304 si no cambió); evita mezclar
     # una página nueva con un common.js viejo tras actualizar el contenedor.
     response = await call_next(request)
-    if request.url.path.startswith("/static/") or request.url.path in ("/dashboard", "/movements", "/config", "/statements-view"):
+    if request.url.path.startswith("/static/") or request.url.path in ("/dashboard", "/movements", "/config", "/statements-view", "/insights"):
         response.headers["Cache-Control"] = "no-cache"
     return response
 
@@ -220,6 +242,11 @@ async def dashboard():
 @app.get("/movements", include_in_schema=False)
 async def movements_page():
     return FileResponse(os.path.join(STATIC_DIR, "movements.html"))
+
+
+@app.get("/insights", include_in_schema=False)
+async def insights_page():
+    return FileResponse(os.path.join(STATIC_DIR, "insights.html"))
 
 
 @app.get("/statements-view", include_in_schema=False)

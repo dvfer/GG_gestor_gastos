@@ -8,7 +8,7 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<nav><h1>GG · Gestor de Gastos</h1><a href="/dashboard" aria-current="page">Dashboard</a><a href="/movements">Movimientos</a><a href="/statements-view">Estados de cuenta</a><a href="/config">Configuración</a></nav>
+<nav><h1>GG · Gestor de Gastos</h1><a href="/dashboard" aria-current="page">Dashboard</a><a href="/movements">Movimientos</a><a href="/insights">Insights</a><a href="/statements-view">Estados de cuenta</a><a href="/config">Configuración</a></nav>
 
 <div class="tiles">
   <div class="card tile"><div class="label">Gasto este mes</div><div class="value" id="kpi-month">—</div>
@@ -22,6 +22,8 @@
 </div>
 
 <div class="grid">
+  <div class="card wide"><h2 id="budget-title">Presupuesto del mes</h2>
+    <div id="budgets"></div></div>
   <div class="card wide"><div class="toolbar"><h2 style="margin:0">Gasto mensual por categoría</h2>
     <select id="months" aria-label="Período del gráfico">
       <option value="6" selected>Últimos 6 meses</option>
@@ -109,7 +111,8 @@ function drawCats() {
 
 async function loadSummary() {
   const months = +document.getElementById('months').value;
-  const { monthly, projection, projection_basis: basis } = await api(`/summary?months=${months}`);
+  const [{ monthly, projection, projection_basis: basis }, budgets] =
+    await Promise.all([api(`/summary?months=${months}`), api('/budgets')]);
 
   // Eje de meses continuo (incluye meses sin gasto)
   const now = new Date();
@@ -131,6 +134,8 @@ async function loadSummary() {
     byMonthCat[k] = (byMonthCat[k] || 0) + r.total;
   });
   const surface = css('--surface');
+  const sumOthers = m => monthly.filter(r => r.month === m && bucket(r.category) === 'Otros')
+    .reduce((acc, r) => (acc[r.category] = (acc[r.category] || 0) + r.total, acc), {});
 
   draw('c-monthly', {
     type: 'bar',
@@ -139,8 +144,14 @@ async function loadSummary() {
       backgroundColor: color(c), borderColor: surface, borderWidth: { top: 2 }, borderSkipped: 'bottom',
       maxBarThickness: 40,
     })) },
-    options: baseOptions({ scales: { ...baseOptions().scales,
-      x: { ...baseOptions().scales.x, stacked: true }, y: { ...baseOptions().scales.y, stacked: true } } }),
+    options: (() => {
+      const o = baseOptions({ scales: { ...baseOptions().scales,
+        x: { ...baseOptions().scales.x, stacked: true }, y: { ...baseOptions().scales.y, stacked: true } } });
+      // "Otros": detalle de las categorías que agrupa en ese mes (el historial completo está en Insights)
+      o.plugins.tooltip.callbacks.afterLabel = c => c.dataset.label !== 'Otros' ? '' : Object.entries(
+        sumOthers(axis[c.dataIndex])).sort((a, b) => b[1] - a[1]).map(([k, v]) => `   ${k}: ${clp.format(v)}`);
+      return o;
+    })(),
   });
 
   const thisMonth = ym(now);
@@ -224,6 +235,39 @@ async function loadSummary() {
     ? `${b.card_type}: próximo pago ${day(b.payment_due)} (corte ${day(b.payment_cut)}); próximo corte ${day(b.next_cut)}. Fechas según tus estados de cuenta, estimadas después del último.`
     : `${b.card_type}: sin estado de cuenta cargado, estimado por mes de compra.`).join(' ');
 
+  drawBudgets(budgets, monthly, axis, thisMonth);
+}
+
+// Una barra por presupuesto: gasto del mes vs tope, con una marca de "ritmo" (día del mes / días
+// del mes) para ver si vas encaminado antes de que termine. Debajo, cuántos meses del período te pasaste.
+function drawBudgets(budgets, monthly, axis, thisMonth) {
+  const box = document.getElementById('budgets');
+  document.getElementById('budget-title').textContent = `Presupuesto de ${monthLabel(thisMonth)}`;
+  if (!budgets.length) {
+    box.replaceChildren(el('p', { className: 'muted' }, 'Sin presupuestos. Defínelos en ',
+      el('a', { href: '/config', textContent: 'Configuración' }), '.'));
+    return;
+  }
+  const now = new Date();
+  const pace = now.getDate() / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const spent = (cat, m) => monthly.filter(r => r.month === m && r.category.toLowerCase() === cat.toLowerCase())
+    .reduce((a, r) => a + r.total, 0);
+  box.replaceChildren(...budgets.map(b => {
+    const s = spent(b.category, thisMonth), ratio = s / b.amount;
+    const state = ratio > 1 ? 'over' : ratio > pace ? 'ahead' : 'ok';
+    const text = ratio > 1 ? `te pasaste por ${clp.format(s - b.amount)}` : `quedan ${clp.format(b.amount - s)}`;
+    const past = axis.slice(0, -1);
+    const overs = past.filter(m => spent(b.category, m) > b.amount).length;
+    return el('div', { className: `budget ${state}` },
+      el('div', { className: 'budget-head' },
+        el('strong', { textContent: b.category }),
+        el('span', { textContent: `${clp.format(s)} de ${clp.format(b.amount)} (${Math.round(ratio * 100)}%) · ${text}` })),
+      el('div', { className: 'budget-bar', ariaHidden: 'true' },
+        el('div', { className: 'fill', style: `width:${Math.min(ratio, 1) * 100}%` }),
+        el('div', { className: 'pace', style: `left:${pace * 100}%`, title: 'Ritmo del mes' })),
+      el('div', { className: 'muted', textContent: (state === 'ahead' ? 'Vas más rápido que el ritmo del mes. ' : '')
+        + `Meses anteriores: te pasaste ${overs} de ${past.length}.` }));
+  }));
 }
 
 document.getElementById('months').onchange = loadSummary;

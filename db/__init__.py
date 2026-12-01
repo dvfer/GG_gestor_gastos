@@ -224,6 +224,41 @@ def delete_rule(pattern: str) -> None:
         conn.execute("DELETE FROM category_rules WHERE pattern = ?", (pattern,))
 
 
+def list_budgets() -> list[dict[str, Any]]:
+    with closing(_connect()) as conn:
+        return [dict(r) for r in conn.execute("SELECT category, amount FROM budgets ORDER BY category")]
+
+
+def upsert_budget(category: str, amount: float) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO budgets (category, amount) VALUES (?, ?) "
+            "ON CONFLICT(category) DO UPDATE SET amount = excluded.amount",
+            (category.strip(), amount),
+        )
+
+
+def delete_budget(category: str) -> None:
+    with closing(_connect()) as conn, conn:
+        conn.execute("DELETE FROM budgets WHERE category = ?", (category,))
+
+
+def budget_status(month: str) -> list[dict[str, Any]]:
+    """Presupuestos con lo gastado en `month` ('YYYY-MM', CLP, sin excluidos)."""
+    with closing(_connect()) as conn:
+        return [dict(r) for r in conn.execute(
+            f"""
+            SELECT b.category, b.amount, COALESCE(SUM(x.amount), 0) AS spent
+            FROM budgets b LEFT JOIN (
+                SELECT {_CATEGORY_SQL} AS category, m.amount FROM {_FROM_SQL}
+                WHERE m.currency = 'CLP' AND NOT m.excluded AND {_MONTH_SQL} = ?
+            ) x ON x.category = b.category COLLATE NOCASE
+            GROUP BY b.category ORDER BY b.category
+            """,
+            (month,),
+        )]
+
+
 def list_cards() -> list[dict[str, Any]]:
     """Tarjetas vistas en movimientos + configuradas, con su tipo efectivo."""
     with closing(_connect()) as conn:

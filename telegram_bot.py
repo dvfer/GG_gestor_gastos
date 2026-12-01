@@ -2,7 +2,8 @@
 
 Cada día a TELEGRAM_DAILY_AT (hora local, default 21:00) envía un mensaje por cada movimiento
 de hoy/ayer sin categoría, con botones de categoría → subcategoría → "📌 Siempre" (crea regla).
-"/pendientes" los envía al momento. Responder a un mensaje con "Categoría / Subcategoría"
+"/pendientes" los envía al momento, precedidos de cómo va el presupuesto del mes; al categorizar,
+se muestra cómo queda el presupuesto de esa categoría. "/presupuesto" lo muestra cuando quieras. Responder a un mensaje con "Categoría / Subcategoría"
 asigna esa categoría escrita a mano; "🗒 Nota" pide una nota libre (qué se pagó, contexto).
 
 Solo atiende a TELEGRAM_CHAT_ID; sin él configurado, responde a quien le escriba con su chat id
@@ -10,6 +11,7 @@ para configurarlo. Usa long polling: no expone ningún puerto.
 """
 
 import asyncio
+import calendar
 import html
 import json
 import logging
@@ -75,6 +77,40 @@ def _label(m: dict) -> str:
     return html.escape(f"{m['category']}{sub}")
 
 
+def _clp(amount: float) -> str:
+    return _money({"amount": amount, "currency": "CLP"})
+
+
+def _month_of(m: dict) -> str:
+    return (m["occurred_at"] or m["created_at"])[:7]
+
+
+def _budget_line(b: dict, today: date, month: str) -> str:
+    """🟢 en ritmo · 🟡 más rápido que el mes (gastado% > días%) · 🔴 pasado. Meses pasados: ritmo = 100%."""
+    ratio = b["spent"] / b["amount"]
+    pace = (today.day / calendar.monthrange(today.year, today.month)[1]) if month == today.strftime("%Y-%m") else 1
+    icon = "🔴" if ratio > 1 else "🟡" if ratio > pace else "🟢"
+    rest = (f"te pasaste por {_clp(b['spent'] - b['amount'])}" if ratio > 1
+            else f"quedan {_clp(b['amount'] - b['spent'])}")
+    return html.escape(f"{icon} {b['category']}: {_clp(b['spent'])} de {_clp(b['amount'])} "
+                       f"({round(ratio * 100)}%) · {rest}")
+
+
+def _budget_note(m: dict, today_fn=date.today) -> str:
+    """Línea de presupuesto de la categoría del movimiento (en su mes), o '' si no tiene."""
+    month = _month_of(m)
+    b = next((b for b in db.budget_status(month) if b["category"].lower() == m["category"].lower()), None)
+    return f"\n{_budget_line(b, today_fn(), month)}" if b and m["currency"] == "CLP" else ""
+
+
+def budget_summary(today: date) -> str | None:
+    month = today.strftime("%Y-%m")
+    status = db.budget_status(month)
+    if not status:
+        return None
+    return "📊 <b>Presupuesto del mes</b>\n" + "\n".join(_budget_line(b, today, month) for b in status)
+
+
 def _button(text: str, data: str) -> dict:
     return {"text": text, "callback_data": data}
 
@@ -117,6 +153,8 @@ NOTE_PROMPT = "🗒 Escribe una nota"  # marca del mensaje que pide la nota (se 
 def send_pending(today: date) -> int:
     """Envía los movimientos sin categoría pendientes de aviso. Idempotente (marca notified_at)."""
     pending = db.pending_notifications(today)
+    if pending and (summary := budget_summary(today)):
+        api("sendMessage", chat_id=_chat_id(), text=summary, parse_mode="HTML")
     for m in pending:
         api("sendMessage", chat_id=_chat_id(), text=_describe(m), parse_mode="HTML",
             reply_markup=_category_keyboard(m["id"]))
@@ -148,13 +186,13 @@ def handle_callback(cq: dict) -> None:
     if action == "c":    # eligió categoría
         m = _set(mid, value, None)
         subs = db.subcategories(value)
-        _edit(msg, f"{_describe(m)}\n→ {_label(m)}" + ("\n¿Subcategoría?" if subs else ""),
+        _edit(msg, f"{_describe(m)}\n→ {_label(m)}{_budget_note(m)}" + ("\n¿Subcategoría?" if subs else ""),
               _subcategory_keyboard(mid, value) if subs else _done_keyboard(mid))
     elif action == "s":  # eligió subcategoría
         m = _set(mid, m["category"], value)
-        _edit(msg, f"{_describe(m)}\n✅ {_label(m)}", _done_keyboard(mid))
+        _edit(msg, f"{_describe(m)}\n✅ {_label(m)}{_budget_note(m)}", _done_keyboard(mid))
     elif action == "n":  # sin subcategoría
-        _edit(msg, f"{_describe(m)}\n✅ {_label(m)}", _done_keyboard(mid))
+        _edit(msg, f"{_describe(m)}\n✅ {_label(m)}{_budget_note(m)}", _done_keyboard(mid))
     elif action == "r":  # crear regla para el comercio
         if m["merchant"] and m["category"] != "Sin categoría":
             db.upsert_rule(m["merchant"], m["category"], m["subcategory"])
@@ -214,6 +252,10 @@ def handle_message(msg: dict, today_fn=date.today) -> None:
             api("sendMessage", chat_id=msg["chat"]["id"], text="No hay movimientos sin categoría pendientes 🎉")
         return
     replied = (msg.get("reply_to_message") or {}).get("text") or ""
+    if not replied and (text.startswith("/presupuesto") or "presupuesto" in text.lower()):
+        api("sendMessage", chat_id=msg["chat"]["id"], parse_mode="HTML",
+            text=budget_summary(today_fn()) or "No hay presupuestos. Defínelos en Configuración del dashboard.")
+        return
     if not replied and (reply := answer_spending(text, today_fn())):
         api("sendMessage", chat_id=msg["chat"]["id"], text=reply)
         return
@@ -237,7 +279,7 @@ def handle_message(msg: dict, today_fn=date.today) -> None:
         api("sendMessage", chat_id=msg["chat"]["id"], text="No pude asignar esa categoría.")
         return
     api("sendMessage", chat_id=msg["chat"]["id"], parse_mode="HTML",
-        text=f"{_describe(m)}\n✅ {_label(m)}", reply_markup=_done_keyboard(mid))
+        text=f"{_describe(m)}\n✅ {_label(m)}{_budget_note(m, today_fn)}", reply_markup=_done_keyboard(mid))
 
 
 def handle_update(update: dict) -> None:
@@ -311,5 +353,6 @@ async def run() -> None:
         return
     at = time.fromisoformat(os.environ.get("TELEGRAM_DAILY_AT", "21:00"))
     await asyncio.to_thread(api, "setMyCommands",
-                            commands=[{"command": "pendientes", "description": "Movimientos sin categoría"}])
+                            commands=[{"command": "pendientes", "description": "Movimientos sin categoría"},
+                                      {"command": "presupuesto", "description": "Cómo va el presupuesto del mes"}])
     await asyncio.gather(_poll_loop(), _daily_loop(at))

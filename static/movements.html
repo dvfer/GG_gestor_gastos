@@ -7,7 +7,7 @@
 <link rel="stylesheet" href="/static/style.css">
 </head>
 <body>
-<nav><h1>GG · Gestor de Gastos</h1><a href="/dashboard">Dashboard</a><a href="/movements" aria-current="page">Movimientos</a><a href="/statements-view">Estados de cuenta</a><a href="/config">Configuración</a></nav>
+<nav><h1>GG · Gestor de Gastos</h1><a href="/dashboard">Dashboard</a><a href="/movements" aria-current="page">Movimientos</a><a href="/insights">Insights</a><a href="/statements-view">Estados de cuenta</a><a href="/config">Configuración</a></nav>
 
 <div class="grid">
   <div class="card wide">
@@ -81,6 +81,7 @@ async function loadMovements() {
     select.value = [...select.options].some(o => o.value === keep) ? keep : '';
   };
   options(form.category, [['', 'Todas'], ['Sin categoría', 'Sin categoría']], uniq(data.map(m => m.category)).map(c => [c, c]));
+  if (linkedCategory) { form.category.value = linkedCategory; linkedCategory = null; }
   const cards = new Map(data.filter(m => m.card_type).map(m => [m.card_type, m.card_label ?? m.card_type]));
   options(form.card, [['', 'Todas']], [...cards].sort());
   render();
@@ -244,6 +245,11 @@ function renderMerchants(merchants) {
 const now = new Date();
 form.from.defaultValue = form.from.value =
   `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-01`;
+
+// Enlaces desde Insights: /movements?category=…&from=…&to=…
+const params = new URLSearchParams(location.search);
+let linkedCategory = params.get('category');
+for (const k of ['from', 'to', 'q']) if (params.has(k)) form[k].value = params.get(k);
 
 form.oninput = render;
 form.onreset = () => setTimeout(render);  // el reset limpia los campos después del evento
