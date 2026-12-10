@@ -11,6 +11,10 @@
 <nav><h1>GG · Gestor de Gastos</h1><a href="/dashboard">Dashboard</a><a href="/movements">Movimientos</a><a href="/insights" aria-current="page">Insights</a><a href="/statements-view">Estados de cuenta</a><a href="/config">Configuración</a></nav>
 
 <div class="grid">
+  <div class="card wide"><h2>Ritmo de gasto del mes</h2>
+    <p class="muted">Gasto acumulado día a día: mes actual vs mes anterior y el promedio de los meses cerrados del período. Solo CLP, sin excluidos.</p>
+    <div class="chart"><canvas id="c-pace" aria-label="Gasto acumulado por día del mes" role="img"></canvas></div></div>
+
   <div class="card wide"><div class="toolbar"><h2 style="margin:0">Historial por categoría</h2>
     <select id="months" aria-label="Período">
       <option value="6" selected>Últimos 6 meses</option>
@@ -42,7 +46,7 @@ const lastDay = m => ym(new Date(+m.slice(0, 4), +m.slice(5, 7), 1)) + '-01';  /
 const monthEnd = m => new Date(new Date(lastDay(m)) - 864e5).toISOString().slice(0, 10);  // …menos un día
 const movementsLink = (cat, from, to) => `/movements?${new URLSearchParams({ category: cat, from, to })}`;
 
-let monthly = [], movements = [], axis = [], selected = null, chart;
+let monthly = [], movements = [], axis = [], selected = null, chart, paceChart;
 
 async function load() {
   const months = +document.getElementById('months').value;
@@ -53,6 +57,47 @@ async function load() {
   monthly = (await api(`/summary?months=${months}`)).monthly;
   drawHistory();
   drawDetail();
+  drawPace();
+}
+
+function drawPace() {
+  // Gasto diario por mes (mismo filtro que /summary), luego acumulado por día del mes
+  const daily = {};
+  movements.filter(m => m.currency === 'CLP' && !m.excluded).forEach(m => {
+    const d = (m.occurred_at ?? m.created_at).slice(0, 10), k = d.slice(0, 7);
+    if (axis.includes(k)) (daily[k] ??= Array(31).fill(0))[+d.slice(8) - 1] += m.amount;
+  });
+  const cumulative = k => { let acc = 0; return (daily[k] ?? Array(31).fill(0)).map(v => acc += v); };
+  const current = axis.at(-1), prev = axis.at(-2), closed = axis.slice(0, -1);
+  const today = new Date().getDate();
+  const cur = cumulative(current).map((v, i) => i < today ? v : null);
+  // ponytail: meses cortos arrastran su total a los días 29–31; suficiente para comparar ritmo
+  const avg = closed.length ? closed.map(cumulative).reduce((a, c) => a.map((v, i) => v + c[i] / closed.length), Array(31).fill(0)) : null;
+  const line = (label, data, color, extra = {}) => ({ label, data, borderColor: css(color), backgroundColor: css(color),
+    pointRadius: 0, pointHoverRadius: 4, borderWidth: 2, tension: 0.2, ...extra });
+  const muted = css('--muted');
+  paceChart?.destroy();
+  paceChart = new Chart(document.getElementById('c-pace'), {
+    type: 'line',
+    data: { labels: Array.from({ length: 31 }, (_, i) => i + 1), datasets: [
+      line(`${monthLabel(current)} (en curso)`, cur, '--s1', { borderWidth: 3 }),
+      ...(prev ? [line(monthLabel(prev), cumulative(prev), '--s2')] : []),
+      ...(avg ? [line(`Promedio ${closed.length} meses`, avg, '--muted', { borderDash: [6, 4] })] : []),
+    ] },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { position: 'top', align: 'start', labels: { color: css('--ink-2'), boxWidth: 12, boxHeight: 12 } },
+        tooltip: { callbacks: { title: x => `Día ${x[0].label}`, label: x => `${x.dataset.label}: ${clp.format(x.parsed.y)}` } },
+      },
+      scales: {
+        x: { grid: { display: false }, border: { color: css('--axis') }, ticks: { color: muted } },
+        y: { beginAtZero: true, grid: { color: css('--grid') }, border: { display: false },
+             ticks: { color: muted, callback: v => clp.format(v) } },
+      },
+    },
+  });
 }
 
 const sumBy = (rows, key) => rows.reduce((acc, r) => (acc[key(r)] = (acc[key(r)] || 0) + r.total, acc), {});
@@ -149,7 +194,7 @@ function drawDetail() {
 }
 
 document.getElementById('months').onchange = () => load().catch(err => alert(err.message));
-matchMedia('(prefers-color-scheme: dark)').onchange = drawDetail;
+matchMedia('(prefers-color-scheme: dark)').onchange = () => { drawDetail(); drawPace(); };
 load().catch(err => alert(err.message));
 </script>
 </body>
