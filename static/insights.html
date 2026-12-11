@@ -11,8 +11,14 @@
 <nav><h1>GG · Gestor de Gastos</h1><a href="/dashboard">Dashboard</a><a href="/movements">Movimientos</a><a href="/insights" aria-current="page">Insights</a><a href="/statements-view">Estados de cuenta</a><a href="/config">Configuración</a></nav>
 
 <div class="grid">
-  <div class="card wide"><h2>Ritmo de gasto del mes</h2>
-    <p class="muted">Gasto acumulado día a día: mes actual vs mes anterior y el promedio de los meses cerrados del período. Solo CLP, sin excluidos.</p>
+  <div class="card wide"><div class="toolbar"><h2 style="margin:0">Ritmo de gasto del mes</h2>
+    <select id="pace-cat" aria-label="Categoría"><option value="">Todas las categorías</option></select>
+    <select id="pace-mode" aria-label="Vista">
+      <option value="cum" selected>Acumulado</option>
+      <option value="rate">Tasa diaria (prom. móvil 7 días)</option>
+    </select></div>
+    <p class="muted">Acumulado: gasto sumado día a día. Tasa: cuánto gastas por día (la derivada del acumulado, suavizada a 7 días).
+      Mes actual vs mes anterior y el promedio de los meses cerrados del período. Solo CLP, sin excluidos.</p>
     <div class="chart"><canvas id="c-pace" aria-label="Gasto acumulado por día del mes" role="img"></canvas></div></div>
 
   <div class="card wide"><div class="toolbar"><h2 style="margin:0">Historial por categoría</h2>
@@ -55,6 +61,9 @@ async function load() {
   for (let i = months - 1; i >= 0; i--) axis.push(ym(new Date(now.getFullYear(), now.getMonth() - i, 1)));
   if (!movements.length) movements = (await api('/expenses?limit=10000')).data;
   monthly = (await api(`/summary?months=${months}`)).monthly;
+  const sel = document.getElementById('pace-cat'), keep = sel.value;
+  sel.replaceChildren(sel.options[0], ...[...new Set(monthly.map(r => r.category))].sort().map(c => el('option', { value: c, textContent: c })));
+  sel.value = keep;
   drawHistory();
   drawDetail();
   drawPace();
@@ -62,15 +71,18 @@ async function load() {
 
 function drawPace() {
   // Gasto diario por mes (mismo filtro que /summary), luego acumulado por día del mes
+  const cat = document.getElementById('pace-cat').value, rate = document.getElementById('pace-mode').value === 'rate';
   const daily = {};
-  movements.filter(m => m.currency === 'CLP' && !m.excluded).forEach(m => {
+  movements.filter(m => m.currency === 'CLP' && !m.excluded && (!cat || m.category === cat)).forEach(m => {
     const d = (m.occurred_at ?? m.created_at).slice(0, 10), k = d.slice(0, 7);
     if (axis.includes(k)) (daily[k] ??= Array(31).fill(0))[+d.slice(8) - 1] += m.amount;
   });
-  const cumulative = k => { let acc = 0; return (daily[k] ?? Array(31).fill(0)).map(v => acc += v); };
+  // Tasa = (acum[i] - acum[i-7]) / 7: gasto diario promedio de la última semana
+  const toRate = c => c.map((v, i) => v === null ? null : (v - (i >= 7 ? c[i - 7] : 0)) / Math.min(i + 1, 7));
+  const cumulative = k => { let acc = 0; const c = (daily[k] ?? Array(31).fill(0)).map(v => acc += v); return rate ? toRate(c) : c; };
   const current = axis.at(-1), prev = axis.at(-2), closed = axis.slice(0, -1);
   const today = new Date().getDate();
-  const cur = cumulative(current).map((v, i) => i < today ? v : null);
+  const cur = cumulative(current).map((v, i) => i < today ? v : null);  // toRate no mira hacia adelante, recortar después es igual
   // ponytail: meses cortos arrastran su total a los días 29–31; suficiente para comparar ritmo
   const avg = closed.length ? closed.map(cumulative).reduce((a, c) => a.map((v, i) => v + c[i] / closed.length), Array(31).fill(0)) : null;
   const line = (label, data, color, extra = {}) => ({ label, data, borderColor: css(color), backgroundColor: css(color),
@@ -89,7 +101,7 @@ function drawPace() {
       interaction: { mode: 'index', intersect: false },
       plugins: {
         legend: { position: 'top', align: 'start', labels: { color: css('--ink-2'), boxWidth: 12, boxHeight: 12 } },
-        tooltip: { callbacks: { title: x => `Día ${x[0].label}`, label: x => `${x.dataset.label}: ${clp.format(x.parsed.y)}` } },
+        tooltip: { callbacks: { title: x => `Día ${x[0].label}`, label: x => `${x.dataset.label}: ${clp.format(x.parsed.y)}${rate ? '/día' : ''}` } },
       },
       scales: {
         x: { grid: { display: false }, border: { color: css('--axis') }, ticks: { color: muted } },
@@ -194,6 +206,7 @@ function drawDetail() {
 }
 
 document.getElementById('months').onchange = () => load().catch(err => alert(err.message));
+document.getElementById('pace-cat').onchange = document.getElementById('pace-mode').onchange = () => drawPace();
 matchMedia('(prefers-color-scheme: dark)').onchange = () => { drawDetail(); drawPace(); };
 load().catch(err => alert(err.message));
 </script>
