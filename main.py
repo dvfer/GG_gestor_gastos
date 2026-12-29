@@ -50,7 +50,7 @@ async def get_expenses(limit: int = 100, offset: int = 0):
     expenses = db.list_movements(limit=limit, offset=offset)
     # gmail_user: para que la UI abra cada correo en Gmail (authuser elige la cuenta si hay varias)
     return {"status": "success", "count": len(expenses), "data": expenses,
-            "gmail_user": os.environ.get("IMAP_USER", "")}
+            "gmail_user": os.environ.get("IMAP_USER", ""), "not_spending_categories": db.NOT_SPENDING}
 
 
 class MovementUpdate(BaseModel):

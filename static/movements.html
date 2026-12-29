@@ -62,13 +62,15 @@ const form = document.getElementById('filters');
 const statusEl = document.getElementById('status');
 let all = [];
 let gmailUser = '';
+let notSpending = [];  // categorías que no son gasto (minúsculas), las manda /expenses
 let subIndex = {};
 
 // ponytail: filtra en el navegador sobre todo el ledger; pasar los filtros a /expenses si supera ~10k movimientos
 async function loadMovements() {
-  const [{ data, gmail_user }, rules] = await Promise.all([api('/expenses?limit=10000'), api('/rules')]);
+  const [{ data, gmail_user, not_spending_categories }, rules] = await Promise.all([api('/expenses?limit=10000'), api('/rules')]);
   all = data;
   gmailUser = gmail_user;
+  notSpending = not_spending_categories.map(c => c.toLowerCase());
   const uniq = values => [...new Set(values.filter(v => v && v !== 'Sin categoría'))].sort();
   const fill = (id, values) => document.getElementById(id).replaceChildren(...uniq(values).map(v => el('option', { value: v })));
   fill('categories', [...rules, ...data].map(x => x.category));
@@ -122,7 +124,8 @@ async function patch(m, body) {
     statusEl.textContent = 'Guardado ✓';
   } catch (err) { return alert(err.message); }
   if (body.category === '') return loadMovements();  // volvió a las reglas: recargar los valores efectivos
-  Object.assign(m, body.category === undefined ? body : { category: body.category, subcategory: body.subcategory || null });
+  Object.assign(m, body.category === undefined ? body : { category: body.category, subcategory: body.subcategory || null,
+    not_spending: notSpending.includes(body.category.toLowerCase()) });
 }
 
 // Orden de la tabla: por fecha (default, más reciente primero) o por monto (mayor primero; clic de nuevo invierte)
