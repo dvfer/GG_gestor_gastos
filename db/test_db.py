@@ -251,3 +251,18 @@ def test_not_spending_categories(tmp_path, monkeypatch):
 
     db.update_movement(loan, category="préstamos")  # escrito a mano en minúsculas
     assert {r["category"] for r in db.monthly_by_category(1)} == {"Comida"}
+
+
+def test_hormiga_flag(tmp_path, monkeypatch):
+    """Marca hormiga: independiente de la categoría, sigue contando como gasto."""
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    db.init_db()
+    mid = db.insert_movement(4_000, "****7801", "CAFE", date.today().strftime("%d/%m/%Y 12:00"), "s", "b")
+    assert db.list_movements(1, 0)[0]["hormiga"] == 0
+    assert db.update_movement(mid, hormiga=True)
+    db.update_movement(mid, category="Comida", subcategory="Fuera")
+    m = db.get_movement(mid)
+    assert (m["hormiga"], m["category"], m["subcategory"]) == (1, "Comida", "Fuera")
+    assert [r["total"] for r in db.monthly_by_category(1)] == [4_000]
+    db.update_movement(mid, hormiga=False)
+    assert db.get_movement(mid)["hormiga"] == 0

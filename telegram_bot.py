@@ -74,7 +74,7 @@ def _describe(m: dict) -> str:
 
 def _label(m: dict) -> str:
     sub = f" › {m['subcategory']}" if m["subcategory"] else ""
-    return html.escape(f"{m['category']}{sub}")
+    return html.escape(f"{m['category']}{sub}") + (" 🐜" if m.get("hormiga") else "")
 
 
 def _clp(amount: float) -> str:
@@ -144,7 +144,8 @@ def _subcategory_keyboard(mid: int, category: str) -> dict:
 
 def _done_keyboard(mid: int) -> dict:
     return {"inline_keyboard": [[_button("📌 Siempre para este comercio", f"r|{mid}")],
-                                [_button("🗒 Nota", f"t|{mid}"), _button("↩️ Cambiar", f"b|{mid}")]]}
+                                [_button("🐜 Hormiga", f"h|{mid}"), _button("🗒 Nota", f"t|{mid}"),
+                                 _button("↩️ Cambiar", f"b|{mid}")]]}
 
 
 def _keyboard_for(m: dict) -> dict:
@@ -212,6 +213,10 @@ def handle_callback(cq: dict) -> None:
         api("sendMessage", chat_id=msg["chat"]["id"], parse_mode="HTML",
             text=f"{NOTE_PROMPT} para {html.escape(m['merchant'] or '—')} ({_money(m)}): qué se pagó, para quién…\n#{mid}",
             reply_markup={"force_reply": True, "input_field_placeholder": "Cumpleaños de la Cata"})
+    elif action == "h":  # activar/quitar marca hormiga (innecesario)
+        db.update_movement(mid, hormiga=not m["hormiga"])
+        m = db.get_movement(mid)
+        _edit(msg, f"{_describe(m)}\n✅ {_label(m)}{_budget_note(m)}", _done_keyboard(mid))
     elif action == "x":  # omitir
         _edit(msg, f"{_describe(m)}\n⏭ Omitido (queda sin categoría)")
 

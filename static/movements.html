@@ -28,7 +28,7 @@
     <div id="view-movements">
       <p class="muted">Haz clic en una fila para abrir su correo en Gmail (pide confirmación). Cambia la categoría, las cuotas o la nota (qué se pagó, contexto); se guarda al salir del campo. Categoría vacía = usar <a href="/config">reglas</a> (la subcategoría siempre va con su categoría). Las compras en US$ se listan aquí pero no se suman en los gráficos (se facturan aparte).</p>
       <table>
-        <thead><tr><th id="th-date"><button class="sort" data-key="date">Fecha</button></th><th>Comercio</th><th>Tarjeta</th><th id="th-amount" class="num"><button class="sort" data-key="amount">Monto</button></th><th>Categoría</th><th>Subcategoría</th><th class="num">Cuotas</th><th>Nota</th><th>Contar</th></tr></thead>
+        <thead><tr><th id="th-date"><button class="sort" data-key="date">Fecha</button></th><th>Comercio</th><th>Tarjeta</th><th id="th-amount" class="num"><button class="sort" data-key="amount">Monto</button></th><th>Categoría</th><th>Subcategoría</th><th class="num">Cuotas</th><th>Nota</th><th title="Hormiga: gasto innecesario">🐜</th><th>Contar</th></tr></thead>
         <tbody id="movements"></tbody>
       </table>
     </div>
@@ -173,6 +173,9 @@ function renderMovements(rows) {
     const counted = el('input', { type: 'checkbox', checked: !m.excluded, title: 'Contar en gastos, gráficos y cuotas' });
     counted.setAttribute('aria-label', `Contar ${m.merchant ?? 'movimiento'} en los cálculos`);
     counted.onchange = async () => { await patch(m, { excluded: !counted.checked }); render(); };
+    const hormiga = el('input', { type: 'checkbox', checked: !!m.hormiga, title: 'Hormiga: gasto innecesario' });
+    hormiga.setAttribute('aria-label', `Marcar ${m.merchant ?? 'movimiento'} como gasto hormiga`);
+    hormiga.onchange = () => patch(m, { hormiga: hormiga.checked });
     const row = el('tr', { className: m.excluded || m.not_spending ? 'excluded' : '' },
       el('td', { textContent: m.occurred_at ?? m.created_at }),
       el('td', {}, m.merchant ?? '—', ...(m.memo ? [el('div', { className: 'muted', textContent: m.memo })] : [])),
@@ -182,6 +185,7 @@ function renderMovements(rows) {
       el('td', {}, sub),
       el('td', { className: 'num' }, cuotas),
       el('td', {}, note),
+      el('td', {}, hormiga),
       el('td', {}, counted));
     if (m.has_email) {
       row.classList.add('clickable');

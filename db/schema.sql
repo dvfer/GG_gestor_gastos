@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS movements (
     memo TEXT,                          -- detalle de transferencias (asunto/mensaje); las reglas también buscan aquí
     note TEXT,                          -- nota libre del usuario (qué se pagó, contexto)
     excluded INTEGER NOT NULL DEFAULT 0, -- 1 = no cuenta en gastos/gráficos/cuotas (anulado, préstamo de tarjeta)
+    hormiga INTEGER NOT NULL DEFAULT 0,  -- 1 = gasto innecesario (en cualquier categoría); sigue contando como gasto
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 

@@ -119,3 +119,15 @@ def test_budget_subcategory(bot):
     tg.handle_update({"message": {"chat": {"id": 42}, "text": "Ocio / Steam", "reply_to_message": {"text": f"#{mid}"}}})
     text = bot[-1][1]["text"]
     assert "🔴 Ocio › Steam: $25.000 de $20.000" in text and "Ocio: $25.000 de $100.000" in text
+
+
+def test_hormiga_toggle(bot):
+    mid = db.insert_movement(4_000, "****7801", "CAFE", "23/10/2026 10:00", "s", "b")
+    db.update_movement(mid, category="Comida", subcategory="Fuera")
+    _press(f"h|{mid}")
+    assert db.get_movement(mid)["hormiga"] == 1
+    edited = lambda: next(p for method, p in reversed(bot) if method == "editMessageText")
+    assert "🐜" in edited()["text"]
+    assert any(b["callback_data"] == f"h|{mid}" for row in edited()["reply_markup"]["inline_keyboard"] for b in row)
+    _press(f"h|{mid}")
+    assert db.get_movement(mid)["hormiga"] == 0 and "🐜" not in edited()["text"]

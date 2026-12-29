@@ -59,6 +59,7 @@ class MovementUpdate(BaseModel):
     installments: Optional[int] = Field(None, ge=1, le=48)
     note: Optional[str] = Field(None, max_length=500, description="Nota libre; vacío = borrar")
     excluded: Optional[bool] = Field(None, description="True = no cuenta en gastos, gráficos ni cuotas")
+    hormiga: Optional[bool] = Field(None, description="True = gasto innecesario (sigue contando como gasto)")
 
 
 class CategoryRule(BaseModel):
@@ -83,7 +84,7 @@ class CardConfig(BaseModel):
 @app.patch("/movements/{movement_id}")
 async def update_movement(movement_id: int, update: MovementUpdate):
     if not db.update_movement(movement_id, update.category, update.installments, update.subcategory, update.note,
-                             update.excluded):
+                             update.excluded, update.hormiga):
         raise HTTPException(status_code=404, detail="Movimiento no encontrado")
     return {"status": "success"}
 

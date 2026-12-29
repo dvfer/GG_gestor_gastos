@@ -21,6 +21,16 @@
       Mes actual vs mes anterior y el promedio de los meses cerrados del período. Solo CLP, sin excluidos.</p>
     <div class="chart"><canvas id="c-pace" aria-label="Gasto acumulado por día del mes" role="img"></canvas></div></div>
 
+  <div class="card wide"><h2>🐜 Innecesario (hormiga)</h2>
+    <p class="muted">Movimientos marcados como hormiga, en cualquier categoría. Siguen contando en su categoría y presupuesto. Solo CLP, sin excluidos.</p>
+    <div class="tiles" id="hormiga-kpis"></div>
+    <div class="pies">
+      <div><h3>Por mes</h3><div class="chart"><canvas id="c-hormiga" aria-label="Gasto hormiga por mes" role="img"></canvas></div></div>
+      <div><h3>Este mes</h3><div class="scroll" style="max-height:300px"><table>
+        <thead><tr><th>Fecha</th><th>Comercio</th><th>Categoría</th><th class="num">Monto</th></tr></thead>
+        <tbody id="hormiga-list"></tbody></table></div></div>
+    </div></div>
+
   <div class="card wide"><div class="toolbar"><h2 style="margin:0">Historial por categoría</h2>
     <select id="months" aria-label="Período">
       <option value="6" selected>Últimos 6 meses</option>
@@ -52,7 +62,7 @@ const lastDay = m => ym(new Date(+m.slice(0, 4), +m.slice(5, 7), 1)) + '-01';  /
 const monthEnd = m => new Date(new Date(lastDay(m)) - 864e5).toISOString().slice(0, 10);  // …menos un día
 const movementsLink = (cat, from, to) => `/movements?${new URLSearchParams({ category: cat, from, to })}`;
 
-let monthly = [], movements = [], axis = [], selected = null, chart, paceChart;
+let monthly = [], movements = [], axis = [], selected = null, chart, paceChart, hormigaChart;
 
 async function load() {
   const months = +document.getElementById('months').value;
@@ -67,6 +77,42 @@ async function load() {
   drawHistory();
   drawDetail();
   drawPace();
+  drawHormiga();
+}
+
+function drawHormiga() {
+  const rows = movements.filter(m => m.hormiga && m.currency === 'CLP' && !m.excluded && !m.not_spending);
+  const byMonth = {};
+  rows.forEach(m => { const k = (m.occurred_at ?? m.created_at).slice(0, 7); byMonth[k] = (byMonth[k] || 0) + m.amount; });
+  const closed = axis.slice(0, -1), current = axis.at(-1);
+  const tile = (label, value) => el('div', { className: 'card tile' },
+    el('div', { className: 'label', textContent: label }), el('div', { className: 'value', textContent: value }));
+  document.getElementById('hormiga-kpis').replaceChildren(
+    tile('Mes actual (en curso)', clp.format(byMonth[current] || 0)),
+    tile('Mes anterior', clp.format(byMonth[closed.at(-1)] || 0)),
+    tile('Promedio mensual', clp.format(closed.reduce((a, m) => a + (byMonth[m] || 0), 0) / (closed.length || 1))));
+  const muted = css('--muted');
+  hormigaChart?.destroy();
+  hormigaChart = new Chart(document.getElementById('c-hormiga'), {
+    type: 'bar',
+    data: { labels: axis.map(monthLabel), datasets: [{ label: 'Hormiga', data: axis.map(m => byMonth[m] || 0),
+      backgroundColor: css(SERIES[0]), maxBarThickness: 40 }] },
+    options: {
+      responsive: true, maintainAspectRatio: false, animation: false,
+      plugins: { legend: { display: false }, tooltip: { callbacks: { label: x => clp.format(x.parsed.y) } } },
+      scales: {
+        x: { grid: { display: false }, border: { color: css('--axis') }, ticks: { color: muted } },
+        y: { beginAtZero: true, grid: { color: css('--grid') }, border: { display: false }, ticks: { color: muted, callback: v => clp.format(v) } },
+      },
+    },
+  });
+  const now = rows.filter(m => (m.occurred_at ?? m.created_at).startsWith(current))
+    .sort((a, b) => (b.occurred_at ?? b.created_at).localeCompare(a.occurred_at ?? a.created_at));
+  document.getElementById('hormiga-list').replaceChildren(...now.map(m => el('tr', {},
+    el('td', { textContent: (m.occurred_at ?? m.created_at).slice(0, 10) }),
+    el('td', { textContent: m.merchant ?? '—' }),
+    el('td', { textContent: m.subcategory ? `${m.category} › ${m.subcategory}` : m.category }),
+    el('td', { className: 'num', textContent: clp.format(m.amount) }))));
 }
 
 function drawPace() {
@@ -207,7 +253,7 @@ function drawDetail() {
 
 document.getElementById('months').onchange = () => load().catch(err => alert(err.message));
 document.getElementById('pace-cat').onchange = document.getElementById('pace-mode').onchange = () => drawPace();
-matchMedia('(prefers-color-scheme: dark)').onchange = () => { drawDetail(); drawPace(); };
+matchMedia('(prefers-color-scheme: dark)').onchange = () => { drawDetail(); drawPace(); drawHormiga(); };
 load().catch(err => alert(err.message));
 </script>
 </body>

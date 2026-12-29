@@ -53,6 +53,7 @@ def init_db() -> None:
             ("movements", "memo", "TEXT"),
             ("movements", "note", "TEXT"),
             ("movements", "excluded", "INTEGER NOT NULL DEFAULT 0"),
+            ("movements", "hormiga", "INTEGER NOT NULL DEFAULT 0"),
             ("statements", "paid_at", "TEXT"),
         ]:
             if col not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
@@ -108,7 +109,7 @@ def list_movements(limit: int, offset: int, movement_id: Optional[int] = None) -
     with closing(_connect()) as conn:
         rows = conn.execute(
             f"""
-            SELECT m.id, m.amount, m.card_type, m.merchant, m.memo, m.note, m.excluded, {_NOT_SPENDING_SQL} AS not_spending, m.occurred_at, {_CREDIT_SQL} AS is_credit,
+            SELECT m.id, m.amount, m.card_type, m.merchant, m.memo, m.note, m.excluded, m.hormiga, {_NOT_SPENDING_SQL} AS not_spending, m.occurred_at, {_CREDIT_SQL} AS is_credit,
                    (SELECT c.label FROM cards c WHERE c.card_type = m.card_type) AS card_label,
                    m.installments, m.currency, {_CATEGORY_SQL} AS category,
                    {_SUBCATEGORY_SQL} AS subcategory, m.message_id, (m.message_id IS NOT NULL AND m.message_id NOT LIKE 'eecc:%') AS has_email, m.created_at
@@ -182,8 +183,9 @@ def update_movement(
     subcategory: Optional[str] = None,
     note: Optional[str] = None,
     excluded: Optional[bool] = None,
+    hormiga: Optional[bool] = None,
 ) -> bool:
-    """Actualiza categoría+subcategoría (categoría vacía = volver a las reglas), cuotas, nota y/o si se excluye."""
+    """Actualiza categoría+subcategoría (categoría vacía = volver a las reglas), cuotas, nota, si se excluye y/o marca hormiga."""
     sets, params = [], []
     if category is not None:
         category = category.strip() or None
@@ -198,6 +200,9 @@ def update_movement(
     if excluded is not None:
         sets.append("excluded = ?")
         params.append(int(excluded))
+    if hormiga is not None:
+        sets.append("hormiga = ?")
+        params.append(int(hormiga))
     if not sets:
         return True
     with closing(_connect()) as conn, conn:
