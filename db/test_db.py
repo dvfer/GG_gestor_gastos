@@ -266,3 +266,18 @@ def test_hormiga_flag(tmp_path, monkeypatch):
     assert [r["total"] for r in db.monthly_by_category(1)] == [4_000]
     db.update_movement(mid, hormiga=False)
     assert db.get_movement(mid)["hormiga"] == 0
+
+
+def test_events(tmp_path, monkeypatch):
+    """Evento: nombre libre por movimiento; lista de recientes; no cambia el gasto."""
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    db.init_db()
+    a = db.insert_movement(10_000, "****1", "ENTRADA", "01/10/2026 10:00", "s", "b")
+    b = db.insert_movement(5_000, "****1", "CERVEZA", "30/12/2026 23:00", "s", "b")
+    c = db.insert_movement(90_000, "****1", "LATAM", "01/11/2026 10:00", "s", "b")
+    assert db.update_movement(a, event=" Tocata Briceño ") and db.update_movement(b, event="Tocata Briceño")
+    db.update_movement(c, event="Viaje al sur")
+    assert db.get_movement(a)["event"] == "Tocata Briceño"
+    assert db.recent_events() == ["Tocata Briceño", "Viaje al sur"]  # por la compra más reciente
+    db.update_movement(c, event="")  # vacío = sin evento
+    assert db.get_movement(c)["event"] is None and db.recent_events() == ["Tocata Briceño"]

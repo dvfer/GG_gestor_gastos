@@ -31,6 +31,13 @@
         <tbody id="hormiga-list"></tbody></table></div></div>
     </div></div>
 
+  <div class="card wide"><h2>🎫 Eventos</h2>
+    <p class="muted">Movimientos agrupados por evento (se asigna a mano en Telegram o Movimientos), de cualquier fecha.
+      El total es gasto tuyo; lo excluido o que no es gasto va aparte. Solo CLP. Clic en el evento para ver sus movimientos.</p>
+    <div class="scroll"><table>
+      <thead><tr><th>Evento</th><th>Fechas</th><th class="num">Total</th><th>Por categoría</th></tr></thead>
+      <tbody id="events"></tbody></table></div></div>
+
   <div class="card wide"><div class="toolbar"><h2 style="margin:0">Historial por categoría</h2>
     <select id="months" aria-label="Período">
       <option value="6" selected>Últimos 6 meses</option>
@@ -78,6 +85,31 @@ async function load() {
   drawDetail();
   drawPace();
   drawHormiga();
+  drawEvents();
+}
+
+function drawEvents() {
+  const events = {};
+  movements.filter(m => m.event && m.currency === 'CLP').forEach(m => {
+    const e = events[m.event] ??= { total: 0, apart: 0, cats: {}, days: [] };
+    e.days.push((m.occurred_at ?? m.created_at).slice(0, 10));
+    if (m.excluded || m.not_spending) { e.apart += m.amount; return; }
+    e.total += m.amount;
+    e.cats[m.category] = (e.cats[m.category] || 0) + m.amount;
+  });
+  Object.values(events).forEach(e => e.days.sort());
+  const rows = Object.entries(events).sort((a, b) => b[1].days.at(-1).localeCompare(a[1].days.at(-1)));
+  const short = d => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(2, 4)}`;
+  document.getElementById('events').replaceChildren(...rows.map(([name, e]) => {
+    const cats = Object.entries(e.cats).sort((a, b) => b[1] - a[1]).map(([c, v]) => `${c} ${clp.format(v)}`);
+    if (e.apart) cats.push(`no suma ${clp.format(e.apart)}`);
+    const [first, last] = [e.days[0], e.days.at(-1)];
+    return el('tr', {},
+      el('td', {}, el('a', { href: `/movements?${new URLSearchParams({ q: name, from: '' })}`, textContent: name })),
+      el('td', { textContent: first === last ? short(first) : `${short(first)} – ${short(last)}` }),
+      el('td', { className: 'num', textContent: clp.format(e.total) }),
+      el('td', { className: 'muted', textContent: cats.join(' · ') }));
+  }));
 }
 
 function drawHormiga() {

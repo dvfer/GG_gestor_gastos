@@ -19,6 +19,7 @@ CREATE TABLE IF NOT EXISTS movements (
     note TEXT,                          -- nota libre del usuario (qué se pagó, contexto)
     excluded INTEGER NOT NULL DEFAULT 0, -- 1 = no cuenta en gastos/gráficos/cuotas (anulado, préstamo de tarjeta)
     hormiga INTEGER NOT NULL DEFAULT 0,  -- 1 = gasto innecesario (en cualquier categoría); sigue contando como gasto
+    event TEXT,                         -- evento libre (viaje, tocata) que agrupa movimientos de distintas fechas
     created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 

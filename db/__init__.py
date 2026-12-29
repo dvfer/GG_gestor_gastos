@@ -54,6 +54,7 @@ def init_db() -> None:
             ("movements", "note", "TEXT"),
             ("movements", "excluded", "INTEGER NOT NULL DEFAULT 0"),
             ("movements", "hormiga", "INTEGER NOT NULL DEFAULT 0"),
+            ("movements", "event", "TEXT"),
             ("statements", "paid_at", "TEXT"),
         ]:
             if col not in {r["name"] for r in conn.execute(f"PRAGMA table_info({table})")}:
@@ -109,7 +110,7 @@ def list_movements(limit: int, offset: int, movement_id: Optional[int] = None) -
     with closing(_connect()) as conn:
         rows = conn.execute(
             f"""
-            SELECT m.id, m.amount, m.card_type, m.merchant, m.memo, m.note, m.excluded, m.hormiga, {_NOT_SPENDING_SQL} AS not_spending, m.occurred_at, {_CREDIT_SQL} AS is_credit,
+            SELECT m.id, m.amount, m.card_type, m.merchant, m.memo, m.note, m.excluded, m.hormiga, m.event, {_NOT_SPENDING_SQL} AS not_spending, m.occurred_at, {_CREDIT_SQL} AS is_credit,
                    (SELECT c.label FROM cards c WHERE c.card_type = m.card_type) AS card_label,
                    m.installments, m.currency, {_CATEGORY_SQL} AS category,
                    {_SUBCATEGORY_SQL} AS subcategory, m.message_id, (m.message_id IS NOT NULL AND m.message_id NOT LIKE 'eecc:%') AS has_email, m.created_at
@@ -184,8 +185,9 @@ def update_movement(
     note: Optional[str] = None,
     excluded: Optional[bool] = None,
     hormiga: Optional[bool] = None,
+    event: Optional[str] = None,
 ) -> bool:
-    """Actualiza categoría+subcategoría (categoría vacía = volver a las reglas), cuotas, nota, si se excluye y/o marca hormiga."""
+    """Actualiza categoría+subcategoría (categoría vacía = volver a las reglas), cuotas, nota, si se excluye, marca hormiga y/o evento (vacío = quitar)."""
     sets, params = [], []
     if category is not None:
         category = category.strip() or None
@@ -203,11 +205,22 @@ def update_movement(
     if hormiga is not None:
         sets.append("hormiga = ?")
         params.append(int(hormiga))
+    if event is not None:
+        sets.append("event = ?")
+        params.append(event.strip()[:60] or None)
     if not sets:
         return True
     with closing(_connect()) as conn, conn:
         cur = conn.execute(f"UPDATE movements SET {', '.join(sets)} WHERE id = ?", (*params, movement_id))
         return cur.rowcount == 1
+
+
+def recent_events(limit: int = 8) -> list[str]:
+    """Eventos usados, del que tiene la compra más reciente al más antiguo."""
+    with closing(_connect()) as conn:
+        return [r[0] for r in conn.execute(
+            "SELECT event FROM movements WHERE event IS NOT NULL GROUP BY event "
+            "ORDER BY max(COALESCE(occurred_at, created_at)) DESC LIMIT ?", (limit,))]
 
 
 def list_rules() -> list[dict[str, Any]]:

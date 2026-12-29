@@ -131,3 +131,28 @@ def test_hormiga_toggle(bot):
     assert any(b["callback_data"] == f"h|{mid}" for row in edited()["reply_markup"]["inline_keyboard"] for b in row)
     _press(f"h|{mid}")
     assert db.get_movement(mid)["hormiga"] == 0 and "🐜" not in edited()["text"]
+
+
+def test_event_flow(bot):
+    old = db.insert_movement(10_000, "****1", "ENTRADA", "01/10/2026 10:00", "s", "b")
+    db.update_movement(old, event="Tocata Briceño")
+    mid = db.insert_movement(5_000, "****1", "CERVEZA", "23/10/2026 23:00", "s", "b")
+    db.update_movement(mid, category="Comida", subcategory="Fuera")
+    edited = lambda: next(p for method, p in reversed(bot) if method == "editMessageText")
+    buttons = lambda: [b["callback_data"] for row in edited()["reply_markup"]["inline_keyboard"] for b in row]
+
+    _press(f"e|{mid}")
+    assert f"v|{mid}|Tocata Briceño" in buttons() and f"w|{mid}" in buttons()
+    _press(f"v|{mid}|Tocata Briceño")
+    assert db.get_movement(mid)["event"] == "Tocata Briceño" and "🎫 Tocata Briceño" in edited()["text"]
+
+    _press(f"w|{mid}")  # nuevo: pide el nombre respondiendo
+    prompt = bot[-1][1]["text"] if bot[-1][0] == "sendMessage" else next(
+        p["text"] for m, p in reversed(bot) if m == "sendMessage")
+    assert prompt.startswith(tg.EVENT_PROMPT)
+    tg.handle_update({"message": {"chat": {"id": 42}, "text": "Viaje al sur",
+                                  "reply_to_message": {"text": prompt}}})
+    assert db.get_movement(mid)["event"] == "Viaje al sur"
+
+    _press(f"v|{mid}|")  # quitar
+    assert db.get_movement(mid)["event"] is None

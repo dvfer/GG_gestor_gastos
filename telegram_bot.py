@@ -74,7 +74,8 @@ def _describe(m: dict) -> str:
 
 def _label(m: dict) -> str:
     sub = f" › {m['subcategory']}" if m["subcategory"] else ""
-    return html.escape(f"{m['category']}{sub}") + (" 🐜" if m.get("hormiga") else "")
+    event = f" · 🎫 {m['event']}" if m.get("event") else ""
+    return html.escape(f"{m['category']}{sub}") + (" 🐜" if m.get("hormiga") else "") + html.escape(event)
 
 
 def _clp(amount: float) -> str:
@@ -144,8 +145,17 @@ def _subcategory_keyboard(mid: int, category: str) -> dict:
 
 def _done_keyboard(mid: int) -> dict:
     return {"inline_keyboard": [[_button("📌 Siempre para este comercio", f"r|{mid}")],
-                                [_button("🐜 Hormiga", f"h|{mid}"), _button("🗒 Nota", f"t|{mid}"),
-                                 _button("↩️ Cambiar", f"b|{mid}")]]}
+                                [_button("🐜 Hormiga", f"h|{mid}"), _button("🎫 Evento", f"e|{mid}"),
+                                 _button("🗒 Nota", f"t|{mid}")],
+                                [_button("↩️ Cambiar", f"b|{mid}")]]}
+
+
+def _event_keyboard(m: dict) -> dict:
+    mid = m["id"]
+    rows = _rows([_button(e, f"v|{mid}|{e}") for e in db.recent_events() if _fits(f"v|{mid}|{e}")], per_row=2)
+    rows.append([_button("✏️ Nuevo", f"w|{mid}")] + ([_button("❌ Quitar", f"v|{mid}|")] if m["event"] else [])
+                + [_button("↩️ Volver", f"d|{mid}")])
+    return {"inline_keyboard": rows}
 
 
 def _keyboard_for(m: dict) -> dict:
@@ -153,6 +163,7 @@ def _keyboard_for(m: dict) -> dict:
 
 
 NOTE_PROMPT = "🗒 Escribe una nota"  # marca del mensaje que pide la nota (se reconoce al responderlo)
+EVENT_PROMPT = "🎫 Escribe el evento"  # ídem para el nombre de un evento nuevo
 
 
 def send_pending(today: date) -> int:
@@ -217,6 +228,18 @@ def handle_callback(cq: dict) -> None:
         db.update_movement(mid, hormiga=not m["hormiga"])
         m = db.get_movement(mid)
         _edit(msg, f"{_describe(m)}\n✅ {_label(m)}{_budget_note(m)}", _done_keyboard(mid))
+    elif action == "e":  # elegir evento
+        _edit(msg, f"{_describe(m)}\n✅ {_label(m)}\n¿Evento?", _event_keyboard(m))
+    elif action == "v":  # asignó (o quitó, si viene vacío) un evento
+        db.update_movement(mid, event=value or "")
+        m = db.get_movement(mid)
+        _edit(msg, f"{_describe(m)}\n✅ {_label(m)}{_budget_note(m)}", _done_keyboard(mid))
+    elif action == "d":  # volver sin cambiar el evento
+        _edit(msg, f"{_describe(m)}\n✅ {_label(m)}{_budget_note(m)}", _done_keyboard(mid))
+    elif action == "w":  # evento nuevo escrito a mano
+        api("sendMessage", chat_id=msg["chat"]["id"], parse_mode="HTML",
+            text=f"{EVENT_PROMPT} para {html.escape(m['merchant'] or '—')} ({_money(m)})\n#{mid}",
+            reply_markup={"force_reply": True, "input_field_placeholder": "Viaje al sur"})
     elif action == "x":  # omitir
         _edit(msg, f"{_describe(m)}\n⏭ Omitido (queda sin categoría)")
 
@@ -274,6 +297,14 @@ def handle_message(msg: dict, today_fn=date.today) -> None:
             text="Usa los botones de cada movimiento, responde uno con «Categoría / Subcategoría», o envía /pendientes. También: «cuánto gasté con débito hoy».")
         return
     mid = int(ref.group(1))
+    if replied.startswith(EVENT_PROMPT):
+        if not db.update_movement(mid, event=text):
+            api("sendMessage", chat_id=msg["chat"]["id"], text="No encontré ese movimiento.")
+            return
+        m = db.get_movement(mid)
+        api("sendMessage", chat_id=msg["chat"]["id"], parse_mode="HTML",
+            text=f"{_describe(m)}\n✅ {_label(m)}", reply_markup=_keyboard_for(m))
+        return
     if replied.startswith(NOTE_PROMPT):
         if not db.update_movement(mid, note=text):
             api("sendMessage", chat_id=msg["chat"]["id"], text="No encontré ese movimiento.")

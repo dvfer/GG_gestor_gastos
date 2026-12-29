@@ -18,7 +18,7 @@
       </select></label>
       <label>Desde <input type="date" name="from"></label>
       <label>Hasta <input type="date" name="to"></label>
-      <label>Buscar <input type="search" name="q" placeholder="comercio, detalle o nota…"></label>
+      <label>Buscar <input type="search" name="q" placeholder="comercio, detalle, nota o evento…"></label>
       <label>Categoría <select name="category"></select></label>
       <label>Tarjeta <select name="card"></select></label>
       <button type="reset">Limpiar</button>
@@ -28,7 +28,7 @@
     <div id="view-movements">
       <p class="muted">Haz clic en una fila para abrir su correo en Gmail (pide confirmación). Cambia la categoría, las cuotas o la nota (qué se pagó, contexto); se guarda al salir del campo. Categoría vacía = usar <a href="/config">reglas</a> (la subcategoría siempre va con su categoría). Las compras en US$ se listan aquí pero no se suman en los gráficos (se facturan aparte).</p>
       <table>
-        <thead><tr><th id="th-date"><button class="sort" data-key="date">Fecha</button></th><th>Comercio</th><th>Tarjeta</th><th id="th-amount" class="num"><button class="sort" data-key="amount">Monto</button></th><th>Categoría</th><th>Subcategoría</th><th class="num">Cuotas</th><th>Nota</th><th title="Hormiga: gasto innecesario">🐜</th><th>Contar</th></tr></thead>
+        <thead><tr><th id="th-date"><button class="sort" data-key="date">Fecha</button></th><th>Comercio</th><th>Tarjeta</th><th id="th-amount" class="num"><button class="sort" data-key="amount">Monto</button></th><th>Categoría</th><th>Subcategoría</th><th class="num">Cuotas</th><th>Nota</th><th>Evento</th><th title="Hormiga: gasto innecesario">🐜</th><th>Contar</th></tr></thead>
         <tbody id="movements"></tbody>
       </table>
     </div>
@@ -52,6 +52,7 @@
   </form>
 </dialog>
 <datalist id="categories"></datalist>
+<datalist id="events"></datalist>
 <datalist id="subcategories"></datalist>
 
 <script src="/static/common.js"></script>
@@ -74,6 +75,7 @@ async function loadMovements() {
   const uniq = values => [...new Set(values.filter(v => v && v !== 'Sin categoría'))].sort();
   const fill = (id, values) => document.getElementById(id).replaceChildren(...uniq(values).map(v => el('option', { value: v })));
   fill('categories', [...rules, ...data].map(x => x.category));
+  fill('events', data.map(x => x.event));
   subIndex = subcategoryIndex([...rules, ...data]);
 
   const options = (select, first, values) => {
@@ -95,7 +97,7 @@ function filtered() {
   return all.filter(m => {
     const day = (m.occurred_at ?? m.created_at).slice(0, 10);
     return (!f.from || day >= f.from) && (!f.to || day <= f.to)
-      && (!q || `${m.merchant ?? ''} ${m.memo ?? ''} ${m.note ?? ''}`.toLowerCase().includes(q))
+      && (!q || `${m.merchant ?? ''} ${m.memo ?? ''} ${m.note ?? ''} ${m.event ?? ''}`.toLowerCase().includes(q))
       && (!f.category || m.category === f.category)
       && (!f.card || m.card_type === f.card);
   });
@@ -173,6 +175,10 @@ function renderMovements(rows) {
     const counted = el('input', { type: 'checkbox', checked: !m.excluded, title: 'Contar en gastos, gráficos y cuotas' });
     counted.setAttribute('aria-label', `Contar ${m.merchant ?? 'movimiento'} en los cálculos`);
     counted.onchange = async () => { await patch(m, { excluded: !counted.checked }); render(); };
+    const event = el('input', { value: m.event ?? '', placeholder: '—', maxLength: 60 });
+    event.setAttribute('list', 'events');
+    event.setAttribute('aria-label', `Evento de ${m.merchant ?? 'movimiento'}`);
+    event.onchange = () => patch(m, { event: event.value });
     const hormiga = el('input', { type: 'checkbox', checked: !!m.hormiga, title: 'Hormiga: gasto innecesario' });
     hormiga.setAttribute('aria-label', `Marcar ${m.merchant ?? 'movimiento'} como gasto hormiga`);
     hormiga.onchange = () => patch(m, { hormiga: hormiga.checked });
@@ -185,6 +191,7 @@ function renderMovements(rows) {
       el('td', {}, sub),
       el('td', { className: 'num' }, cuotas),
       el('td', {}, note),
+      el('td', {}, event),
       el('td', {}, hormiga),
       el('td', {}, counted));
     if (m.has_email) {
