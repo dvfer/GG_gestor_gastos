@@ -225,3 +225,29 @@ def test_budgets_migration(tmp_path, monkeypatch):
     db.init_db()  # idempotente
     db.upsert_budget("Delivery", 10_000, "GoodMeal")
     assert [b["subcategory"] for b in db.list_budgets()] == [None, "GoodMeal"]
+
+
+def test_not_spending_categories(tmp_path, monkeypatch):
+    """Traspaso propio y Préstamos no cuentan como gasto (sí en la proyección de cuotas)."""
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    db.init_db()
+    today = date.today()
+    when = today.strftime("%d/%m/%Y 12:00")
+    loan = db.insert_movement(50_000, "****3670", "MAKI SUSHI", when, "s", "b", is_credit=True)
+    db.insert_movement(7_000, "****7801", "DIEGO VARELA", when, "s", "b")
+    db.insert_movement(3_000, "****7801", "KIOSKO", when, "s", "b")
+    db.update_movement(loan, category="Préstamos", subcategory="Papás")
+    db.upsert_rule("diego varela", "Traspaso propio")  # por regla
+    db.upsert_rule("kiosko", "Comida", "Fuera")
+    db.upsert_budget("Préstamos", 10_000)
+    month = today.strftime("%Y-%m")
+
+    assert {r["category"] for r in db.monthly_by_category(1)} == {"Comida"}
+    assert sum(r["total"] for r in db.spending(today, today)) == 3_000
+    assert next(b for b in db.budget_status(month) if b["category"] == "Préstamos")["spent"] == 0
+    assert sum(db.installment_projection(today)[0].values()) == 50_000  # cuotas: sí cuenta
+    flags = {m["merchant"]: m["not_spending"] for m in db.list_movements(10, 0)}
+    assert flags == {"MAKI SUSHI": 1, "DIEGO VARELA": 1, "KIOSKO": 0}
+
+    db.update_movement(loan, category="préstamos")  # escrito a mano en minúsculas
+    assert {r["category"] for r in db.monthly_by_category(1)} == {"Comida"}

@@ -21,6 +21,13 @@ _CATEGORY_SQL = "COALESCE(m.category, r.category, 'Sin categoría')"
 _SUBCATEGORY_SQL = "CASE WHEN m.category IS NOT NULL THEN m.subcategory ELSE r.subcategory END"
 # Crédito efectivo: lo configurado para la tarjeta; si no está configurada, lo que detectó el parser.
 _CREDIT_SQL = "COALESCE((SELECT c.is_credit FROM cards c WHERE c.card_type = m.card_type), m.is_credit)"
+# Categorías que no son gasto (traspasos entre cuentas propias, plata prestada que vuelve): se ven en
+# la lista pero no suman en totales, gráficos ni presupuestos. Sí cuentan en la proyección de cuotas.
+# ponytail: constante, agregar columna/tabla si alguna vez se configura desde la UI
+NOT_SPENDING = ("Traspaso propio", "Préstamos")
+_NOT_SPENDING_SQL = f"({_CATEGORY_SQL} COLLATE NOCASE IN ({', '.join(repr(c) for c in NOT_SPENDING)}))"
+# Cuenta como gasto: ni excluido a mano ni categoría que no es gasto (requiere _FROM_SQL)
+_COUNTS_SQL = f"(NOT m.excluded AND NOT {_NOT_SPENDING_SQL})"
 _MONTH_SQL = "strftime('%Y-%m', COALESCE(m.occurred_at, m.created_at))"
 
 
@@ -101,7 +108,7 @@ def list_movements(limit: int, offset: int, movement_id: Optional[int] = None) -
     with closing(_connect()) as conn:
         rows = conn.execute(
             f"""
-            SELECT m.id, m.amount, m.card_type, m.merchant, m.memo, m.note, m.excluded, m.occurred_at, {_CREDIT_SQL} AS is_credit,
+            SELECT m.id, m.amount, m.card_type, m.merchant, m.memo, m.note, m.excluded, {_NOT_SPENDING_SQL} AS not_spending, m.occurred_at, {_CREDIT_SQL} AS is_credit,
                    (SELECT c.label FROM cards c WHERE c.card_type = m.card_type) AS card_label,
                    m.installments, m.currency, {_CATEGORY_SQL} AS category,
                    {_SUBCATEGORY_SQL} AS subcategory, m.message_id, (m.message_id IS NOT NULL AND m.message_id NOT LIKE 'eecc:%') AS has_email, m.created_at
@@ -259,7 +266,7 @@ def budget_status(month: str) -> list[dict[str, Any]]:
             SELECT b.category, NULLIF(b.subcategory, '') AS subcategory, b.amount, COALESCE(SUM(x.amount), 0) AS spent
             FROM budgets b LEFT JOIN (
                 SELECT {_CATEGORY_SQL} AS category, {_SUBCATEGORY_SQL} AS subcategory, m.amount FROM {_FROM_SQL}
-                WHERE m.currency = 'CLP' AND NOT m.excluded AND {_MONTH_SQL} = ?
+                WHERE m.currency = 'CLP' AND {_COUNTS_SQL} AND {_MONTH_SQL} = ?
             ) x ON x.category = b.category COLLATE NOCASE
                AND (b.subcategory = '' OR x.subcategory = b.subcategory COLLATE NOCASE)
             GROUP BY b.category, b.subcategory ORDER BY b.category, b.subcategory
@@ -300,8 +307,8 @@ def spending(start: date, end: date) -> list[dict[str, Any]]:
         rows = conn.execute(
             f"""
             SELECT {_CREDIT_SQL} AS is_credit, m.currency, SUM(m.amount) AS total, COUNT(*) AS n
-            FROM movements m
-            WHERE NOT m.excluded AND date(COALESCE(m.occurred_at, m.created_at)) BETWEEN ? AND ?
+            FROM {_FROM_SQL}
+            WHERE {_COUNTS_SQL} AND date(COALESCE(m.occurred_at, m.created_at)) BETWEEN ? AND ?
             GROUP BY 1, 2
             """,
             (start.isoformat(), end.isoformat()),
@@ -317,7 +324,7 @@ def monthly_by_category(months: int) -> list[dict[str, Any]]:
             SELECT {_MONTH_SQL} AS month, {_CATEGORY_SQL} AS category, {_SUBCATEGORY_SQL} AS subcategory,
                    {_CREDIT_SQL} AS is_credit, SUM(m.amount) AS total
             FROM {_FROM_SQL}
-            WHERE m.currency = 'CLP' AND NOT m.excluded
+            WHERE m.currency = 'CLP' AND {_COUNTS_SQL}
               AND {_MONTH_SQL} >= strftime('%Y-%m', 'now', 'localtime', 'start of month', ?)
             GROUP BY 1, 2, 3, 4  -- por posición: los alias chocan con las columnas m.category/m.subcategory
             ORDER BY month, total DESC
