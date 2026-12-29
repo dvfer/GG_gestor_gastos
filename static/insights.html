@@ -73,7 +73,7 @@ function drawPace() {
   // Gasto diario por mes (mismo filtro que /summary), luego acumulado por día del mes
   const cat = document.getElementById('pace-cat').value, rate = document.getElementById('pace-mode').value === 'rate';
   const daily = {};
-  movements.filter(m => m.currency === 'CLP' && !m.excluded && (!cat || m.category === cat)).forEach(m => {
+  movements.filter(m => m.currency === 'CLP' && !m.excluded && !m.not_spending && (!cat || m.category === cat)).forEach(m => {
     const d = (m.occurred_at ?? m.created_at).slice(0, 10), k = d.slice(0, 7);
     if (axis.includes(k)) (daily[k] ??= Array(31).fill(0))[+d.slice(8) - 1] += m.amount;
   });
@@ -197,7 +197,7 @@ function drawDetail() {
   // Comercios: del ledger completo, mismo filtro que los gráficos (CLP, sin excluidos, dentro del período)
   const from = `${axis[0]}-01`;
   const merchants = {};
-  movements.filter(m => m.category === c && m.currency === 'CLP' && !m.excluded && (m.occurred_at ?? m.created_at) >= from)
+  movements.filter(m => m.category === c && m.currency === 'CLP' && !m.excluded && !m.not_spending && (m.occurred_at ?? m.created_at) >= from)
     .forEach(m => { const k = m.merchant ?? '—'; (merchants[k] ??= { n: 0, total: 0 }).n++; merchants[k].total += m.amount; });
   const top = Object.entries(merchants).sort((a, b) => b[1].total - a[1].total).slice(0, 15);
   document.getElementById('merchants').replaceChildren(...top.map(([name, v]) => el('tr', {},

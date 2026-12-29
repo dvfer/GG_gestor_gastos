@@ -100,7 +100,7 @@ function filtered() {
 }
 
 function money(rows) {
-  const sum = cur => rows.filter(m => m.currency === cur && !m.excluded).reduce((a, m) => a + m.amount, 0);
+  const sum = cur => rows.filter(m => m.currency === cur && !m.excluded && !m.not_spending).reduce((a, m) => a + m.amount, 0);
   const usdTotal = sum('USD');
   return clp.format(sum('CLP')) + (usdTotal ? ` + ${usd.format(usdTotal)}` : '');
 }
@@ -170,7 +170,7 @@ function renderMovements(rows) {
     const counted = el('input', { type: 'checkbox', checked: !m.excluded, title: 'Contar en gastos, gráficos y cuotas' });
     counted.setAttribute('aria-label', `Contar ${m.merchant ?? 'movimiento'} en los cálculos`);
     counted.onchange = async () => { await patch(m, { excluded: !counted.checked }); render(); };
-    const row = el('tr', { className: m.excluded ? 'excluded' : '' },
+    const row = el('tr', { className: m.excluded || m.not_spending ? 'excluded' : '' },
       el('td', { textContent: m.occurred_at ?? m.created_at }),
       el('td', {}, m.merchant ?? '—', ...(m.memo ? [el('div', { className: 'muted', textContent: m.memo })] : [])),
       el('td', { textContent: `${m.card_label ?? m.card_type ?? ''} · ${m.is_credit ? 'crédito' : 'débito'}` }),
